@@ -262,6 +262,29 @@ class CriterionResultSerializer(serializers.Serializer):
 
 
 class GradingResultSerializer(serializers.ModelSerializer):
+    stale_reasons = serializers.SerializerMethodField()
+
+    def get_stale_reasons(self, result) -> list[str]:
+        if not result.grading_inputs:
+            return []
+        from apps.ai_jobs import snapshots
+        from apps.ai_jobs.recipes import grade_fingerprints
+
+        if "grading_configuration" not in self.context:
+            self.context["grading_configuration"] = snapshots.ai_configuration()[
+                "submission_grading"
+            ]
+        current = grade_fingerprints(
+            result.question_part,
+            self.context["grading_configuration"],
+            snapshots.PROMPT_VERSION,
+        )
+        return [
+            key + " changed"
+            for key, value in result.grading_inputs.items()
+            if current.get(key) != value
+        ]
+
     criterion_results = CriterionResultSerializer(many=True, read_only=True)
     question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)
     part_key = serializers.CharField(source="question_part.part_key", read_only=True)
@@ -281,6 +304,7 @@ class GradingResultSerializer(serializers.ModelSerializer):
             "score",
             "max_score",
             "teacher_edited",
+            "stale_reasons",
             "feedback",
             "criterion_results",
             "reasoning_summary",
@@ -293,9 +317,7 @@ class GradingResultSerializer(serializers.ModelSerializer):
 
 class CriterionReviewSerializer(serializers.Serializer):
     criterion_id = serializers.IntegerField()
-    score = serializers.DecimalField(
-        max_digits=6, decimal_places=2, allow_null=True, min_value=0
-    )
+    score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True, min_value=0)
     feedback = serializers.CharField(allow_blank=True)
 
 
@@ -316,9 +338,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
         if "criterion_results" not in attrs:
             if result.criterion_results and "score" in attrs:
                 raise serializers.ValidationError(
-                    {
-                        "score": "Edit rubric criterion scores; the question total is calculated."
-                    }
+                    {"score": "Edit rubric criterion scores; the question total is calculated."}
                 )
             return attrs
         rows = [
@@ -358,9 +378,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
             else None
         )
         if "score" in attrs and attrs["score"] != total:
-            raise serializers.ValidationError(
-                {"score": "Total must equal the criterion scores."}
-            )
+            raise serializers.ValidationError({"score": "Total must equal the criterion scores."})
         attrs["criterion_results"] = rows
         attrs["score"] = total
         return attrs

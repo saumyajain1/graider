@@ -4,9 +4,14 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from apps.grading.services import generation, grading_pipeline
-from apps.grading.services.submission_workflow import criterion_snapshots, validate_criterion_grades
+from apps.grading.services.submission_workflow import (
+    build_rubric_text,
+    criterion_snapshots,
+    validate_criterion_grades,
+)
 
 from .models import AIJob
+from .snapshots import fingerprint
 
 
 class FrozenRows(list):
@@ -85,6 +90,26 @@ def frozen_assignment(snapshot, owner):
     return assignment
 
 
+def grade_fingerprints(question, configuration, prompt_version):
+    reference = getattr(question, "reference_answer", None)
+    inputs = {
+        "Question": [
+            question.part_key,
+            question.display_label,
+            question.text,
+            str(question.max_marks),
+        ],
+        "Shared context": generation.build_shared_context(question),
+        "Reference answer": reference.answer_text if reference else "",
+        "Rubric": build_rubric_text(question),
+        "Grading instructions": question.assignment.description,
+    }
+    if configuration is not None:
+        inputs["Grading model"] = configuration
+        inputs["Grading prompt"] = prompt_version
+    return {label: fingerprint(value) for label, value in inputs.items()}
+
+
 def execute_recipe(step, service):
     job = step.job
     assignment = frozen_assignment(job.input_snapshot, job.owner)
@@ -135,10 +160,7 @@ def execute_recipe(step, service):
         }
         text = mapping["answer_text"]
     if text.strip():
-        rubric = "\n".join(
-            f"- criterion_id={c.id}: {c.title} ({c.max_points} pts): {c.description}"
-            for c in question.rubric_criteria
-        )
+        rubric = build_rubric_text(question)
         grade = grading_pipeline.grade_question_part(
             question, question.reference_answer.answer_text, rubric, text, service=service
         )
@@ -162,11 +184,14 @@ def execute_recipe(step, service):
             False,
         )
         for criterion in criteria:
-            criterion.update(
-                score="0", feedback=feedback
-            )
+            criterion.update(score="0", feedback=feedback)
     return {
         "question_id": question.id,
+        "grading_inputs": grade_fingerprints(
+            question,
+            job.input_snapshot["configuration"]["submission_grading"] if text.strip() else None,
+            job.input_snapshot["prompt_version"],
+        ),
         **mapping,
         "criteria": criteria,
         "feedback": feedback,

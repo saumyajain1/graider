@@ -21,19 +21,15 @@ from apps.grading.services.submission_workflow import (
 from .models import AIJob
 
 SNAPSHOT_VERSION = 1
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 OUTPUT_SCHEMA_VERSION = 1
 
 
 def output_schema_version(operation):
-    # Earlier grading checkpoints contain separate AI and teacher grades.
+    # Grading checkpoints include the inputs used to detect stale grades.
     if operation == AIJob.Operation.GRADE:
-        return 3
-    return (
-        2
-        if operation == AIJob.Operation.QUESTIONS
-        else OUTPUT_SCHEMA_VERSION
-    )
+        return 4
+    return 2 if operation == AIJob.Operation.QUESTIONS else OUTPUT_SCHEMA_VERSION
 
 
 def fingerprint(value):

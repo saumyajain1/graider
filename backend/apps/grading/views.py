@@ -91,7 +91,9 @@ def serialize_submission_grading(submission):
     return {
         "submission": submission,
         "answer_parts": submission.answer_parts.all(),
-        "grading_results": submission.grading_results.all(),
+        "grading_results": submission.grading_results.select_related(
+            "question_part__assignment", "question_part__reference_answer"
+        ).prefetch_related("question_part__rubric_criteria"),
         "questions": [build_rubric_question_item(question) for question in questions],
         "reference_answers": [build_reference_answer_item(question) for question in questions],
     }

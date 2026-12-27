@@ -154,6 +154,7 @@ def publish(job):
         result.score = sum(Decimal(row["score"]) for row in result.criterion_results)
         result.feedback = data["feedback"]
         result.teacher_edited = False
+        result.grading_inputs = data["grading_inputs"]
         result.reasoning_summary = data["reasoning"]
         result.confidence_score = data["confidence"]
         result.needs_review = data["needs_review"]

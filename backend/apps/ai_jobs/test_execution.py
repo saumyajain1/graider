@@ -153,6 +153,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         prompt = self.calls[-1]["messages"][-1]["content"]
         for text in ("Reference answer:", "Method", "Answer", "Use x=2.", "2+2=4"):
             self.assertIn(text, prompt)
+        self.assertIn("Grading instructions:", prompt)
         self.assertRegex(prompt, r"Reference answer:\s*4\b")
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")

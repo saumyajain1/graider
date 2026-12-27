@@ -146,12 +146,57 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertIn("Mechanism", rows[1]["feedback"])
 
     @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_grade_warnings_follow_published_inputs_and_preserve_teacher_edits(self, grade):
+        def warnings():
+            return self.client.get(self.url).data["grading_results"][0]["stale_reasons"]
+
+        grade.return_value = self.grade()
+        with self.mapping():
+            self.run_submission_job(self.submission)
+        self.assertEqual(warnings(), [])
+        self.assignment.title = "New title"
+        self.assignment.save()
+        self.assertEqual(warnings(), [])
+        self.client.patch(self.url, self.review_payload(), format="json")
+        self.criteria[0].description = "Require one more detail"
+        self.criteria[0].save()
+        self.assertEqual(warnings(), ["Rubric changed"])
+        self.assertEqual(GradingResult.objects.get().feedback, "Teacher summary.")
+        self.run_submission_job(self.submission, regrade=True)
+        self.assertEqual(warnings(), [])
+        with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
+            self.assertEqual(warnings(), ["Grading model changed"])
+        with patch("apps.ai_jobs.snapshots.PROMPT_VERSION", 999):
+            self.assertEqual(warnings(), ["Grading prompt changed"])
+        self.assignment.description = "Give credit for equivalent answers"
+        self.assignment.save()
+        self.assertEqual(warnings(), ["Grading instructions changed"])
+        self.question.reference_answer.answer_text = "Revised answer"
+        self.question.reference_answer.save()
+        self.submission.grading_status = "finalized"
+        self.submission.save()
+        self.assertCountEqual(
+            warnings(), ["Reference answer changed", "Grading instructions changed"]
+        )
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.grading_status, "finalized")
+        self.assertEqual(grade.call_count, 2)
+
+    def test_teacher_only_grade_is_independent_of_the_grading_model(self):
+        self.client.patch(self.url, self.review_payload(), format="json")
+        with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
+            result = self.client.get(self.url).data["grading_results"][0]
+        self.assertEqual(result["stale_reasons"], [])
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
     def test_current_grade_round_trip_through_review_regrade_and_csv(self, grade):
         def check_saved(total, feedback):
             result = self.client.get(self.url).data["grading_results"][0]
             self.assertEqual(result["score"], total)
             self.assertEqual(result["feedback"], feedback)
-            csv_result = self.client.get(reverse("assignment-export-csv", args=[self.assignment.pk]))
+            csv_result = self.client.get(
+                reverse("assignment-export-csv", args=[self.assignment.pk])
+            )
             row = next(csv.DictReader(io.StringIO(csv_result.content.decode())))
             self.assertEqual(row["Q1_score"], total)
             self.assertEqual(row["total_score"], total)
@@ -242,9 +287,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.submission.refresh_from_db()
         self.assertIsNone(self.submission.total_score)
         self.assertEqual(self.submission.grading_status, "pending")
-        self.assertEqual(
-            response.data["criterion_results"][0]["feedback"], "Reviewed Definition."
-        )
+        self.assertEqual(response.data["criterion_results"][0]["feedback"], "Reviewed Definition.")
 
     def test_all_questions_need_scores_before_assignment_total_is_complete(self):
         QuestionPart.objects.create(
@@ -322,9 +365,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                 output.criteria[0].score = 1.001
             grade.return_value = output
             with self.mapping():
-                response = self.client.post(
-                    endpoint, options, format="json"
-                )
+                response = self.client.post(endpoint, options, format="json")
             self.assertEqual(response.status_code, 202, response.data)
             self.drain_jobs()
             self.assertEqual(AIJob.objects.get(id=response.data["id"]).state, "failed")
@@ -449,7 +490,9 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             "regrade": True,
             "question_part_id": self.question.pk,
             "answer_updated_at": mapped["updated_at"],
-            "grade_version": self.client.get(endpoint, {"question_part_id": self.question.pk}).data["version"],
+            "grade_version": self.client.get(endpoint, {"question_part_id": self.question.pk}).data[
+                "version"
+            ],
         }
         self.assertEqual(self.client.post(endpoint, options, format="json").status_code, 400)
         options["answer_updated_at"] = response.data["updated_at"]

@@ -98,6 +98,7 @@ export type GradingResult = {
   question_text: string
   score: string | null
   teacher_edited: boolean
+  stale_reasons: string[]
   max_score: string
   feedback: string
   criterion_results: CriterionResult[]

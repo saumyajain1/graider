@@ -96,6 +96,7 @@ def grade_question_part(
         ).strip(),
         user_prompt=dedent(
             f"""
+            Grading instructions: {question_part.assignment.description or "None"}
             Question label: {format_question_label(question_part)}
             Internal key: {question_part.part_key}
             Question part:

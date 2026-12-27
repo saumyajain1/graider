@@ -190,6 +190,7 @@ class GradingResult(models.Model):
     )
     score = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
     max_score = models.DecimalField(max_digits=6, decimal_places=2)
+    grading_inputs = models.JSONField(default=dict, blank=True)
     teacher_edited = models.BooleanField(default=False)
     feedback = models.TextField(blank=True)
     criterion_results = models.JSONField(default=list, blank=True)

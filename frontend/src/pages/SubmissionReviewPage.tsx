@@ -355,6 +355,11 @@ function ReviewEditor({
           </p>
         </details>
       </div>
+      {gradingResult?.stale_reasons?.length ? (
+        <p className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-950">
+          <strong>Stale</strong> · {gradingResult.stale_reasons.join(' · ')}
+        </p>
+      ) : null}
       {gradingResult?.teacher_edited && (
         <p className="mt-4 text-sm font-medium text-slate-700">Edited by teacher</p>
       )}
