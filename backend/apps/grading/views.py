@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_view
 from rest_framework import permissions, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,6 +13,7 @@ from apps.ai_jobs.admission import background_response
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import GradingJobRequestSerializer, JobDetailSerializer
 from apps.assignments.models import Assignment
+from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
 from apps.uploads import (
     check_submission_capacity,
@@ -90,22 +92,30 @@ class TeacherScopedArtifactView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [JSONParser]
 
+    def require_reviewed_questions(self, assignment):
+        if has_pending_approvals(assignment):
+            raise ValidationError(REVIEW_REQUIRED)
+
     def get_assignment(self, assignment_id):
-        return get_object_or_404(
+        assignment = get_object_or_404(
             Assignment.objects.select_related("teacher"),
             id=assignment_id,
             teacher=self.request.user,
         )
+        self.require_reviewed_questions(assignment)
+        return assignment
 
     def get_submission(self, submission_id):
-        return get_object_or_404(
+        submission = get_object_or_404(
             StudentSubmission.objects.select_related("assignment", "assignment__teacher"),
             id=submission_id,
             assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(submission.assignment)
+        return submission
 
     def get_reference_answer(self, reference_answer_id):
-        return get_object_or_404(
+        answer = get_object_or_404(
             ReferenceAnswer.objects.select_related(
                 "question_part",
                 "question_part__assignment",
@@ -114,9 +124,11 @@ class TeacherScopedArtifactView(APIView):
             id=reference_answer_id,
             question_part__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(answer.question_part.assignment)
+        return answer
 
     def get_rubric_criterion(self, criterion_id):
-        return get_object_or_404(
+        criterion = get_object_or_404(
             RubricCriterion.objects.select_related(
                 "question_part",
                 "question_part__assignment",
@@ -125,9 +137,11 @@ class TeacherScopedArtifactView(APIView):
             id=criterion_id,
             question_part__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(criterion.question_part.assignment)
+        return criterion
 
     def get_grading_result(self, grading_result_id):
-        return get_object_or_404(
+        result = get_object_or_404(
             GradingResult.objects.select_related(
                 "submission",
                 "submission__assignment",
@@ -137,6 +151,8 @@ class TeacherScopedArtifactView(APIView):
             id=grading_result_id,
             submission__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(result.submission.assignment)
+        return result
 
 
 @extend_schema_view(

@@ -9,6 +9,8 @@ export type Assignment = {
   raw_assignment_text: string
   source_file_url: string | null
   source_filename: string | null
+  uses_pdf: boolean
+  approval_pending: boolean
   ingestion_notes: string
   status: string
   question_count: number
@@ -29,6 +31,8 @@ export type QuestionPart = {
   max_marks: string | null
   display_order: number
   created_by_ai: boolean
+  uncertainty_reason: string
+  teacher_approved: boolean
   created_at: string
   updated_at: string
 }
@@ -134,9 +138,17 @@ export function reorderQuestions(assignmentId: string, questionIds: number[]) {
   })
 }
 
-export function generateQuestions(assignmentId: string, replaceExisting = true) {
+export function approveQuestion(question: QuestionPart) {
+  return apiRequest<QuestionPart>(`/api/assignments/questions/${question.id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ updated_at: question.updated_at }),
+  })
+}
+
+export function generateQuestions(assignmentId: string, replaceExisting: boolean, usePdf: boolean) {
   return aiAction(`/api/assignments/${assignmentId}/questions/generate`, {
     replace_existing: replaceExisting,
+    use_pdf: usePdf,
   })
 }
 

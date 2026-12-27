@@ -173,6 +173,27 @@ class PrivateUploadTests(APITestCase):
                         save.assert_not_called()
         self.assertFalse(AIJob.objects.exists())
 
+    @patch("pypdf._page.PageObject.extract_text", side_effect=AssertionError("No local extraction"))
+    def test_assignment_pdf_preview_and_replacement_skip_text_extraction(self, extract):
+        assignment = self.make_assignment()
+        for route, method in [
+            ("assignment-source-preview", "post"),
+            ("assignment-detail", "patch"),
+        ]:
+            response = getattr(self.client, method)(
+                reverse(route, args=[assignment.id]),
+                {
+                    "source_file": SimpleUploadedFile("quiz.pdf", pdf_with_pages(1)),
+                    "source_text_mode": "file",
+                },
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 200)
+        extract.assert_not_called()
+        self.assertTrue(response.data["uses_pdf"])
+        self.assertFalse(response.data["raw_assignment_text"])
+        self.assertFalse(AIJob.objects.exists())
+
     def test_original_pdfs_pass_through_storage_without_local_text_when_enabled(self):
         data = pdf_with_pages(1)
         with override_settings(
@@ -207,7 +228,7 @@ class PrivateUploadTests(APITestCase):
         self.assertEqual(response.status_code, 413)
         self.assertEqual(Assignment.objects.count(), 0)
 
-    def test_scan_without_text_is_saved_but_pdf_jobs_are_disabled(self):
+    def test_scan_without_text_requires_an_explicit_pdf_request(self):
         buffer = BytesIO()
         document = canvas.Canvas(buffer)
         document.rect(100, 500, 100, 100)
@@ -232,8 +253,10 @@ class PrivateUploadTests(APITestCase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertFalse(StudentSubmission.objects.get().raw_response_text)
-        with self.assertRaisesMessage(ValidationError, "PDF processing is disabled"):
+        with self.assertRaisesMessage(ValidationError, "Choose Extract from PDF"):
             capture_inputs(assignment, "questions", {})
+        job_input = capture_inputs(assignment, "questions", {"use_pdf": True})
+        self.assertEqual(job_input["pdf_key"], assignment.source_file.name)
 
     @override_settings(GRAIDER_MAX_PDF_PAGES=1)
     def test_pdf_page_limit_returns_413(self):
@@ -312,18 +335,19 @@ class PrivateUploadTests(APITestCase):
         )
         self.assertEqual(response.status_code, 413)
 
-    @override_settings(GRAIDER_MAX_ASSIGNMENT_CHARS=5)
-    def test_extracted_pdf_text_limit_returns_413(self):
+    @override_settings(GRAIDER_MAX_RESPONSE_CHARS=5)
+    def test_locally_extracted_submission_pdf_text_limit_returns_413(self):
+        assignment = self.make_assignment()
         response = self.client.post(
-            reverse("assignment-list"),
+            reverse("submission-list", args=[assignment.pk]),
             {
-                "title": "Too much PDF text",
-                "source_file": SimpleUploadedFile("long.pdf", pdf_with_pages(1)),
+                "student_name": "Alex",
+                "response_file": SimpleUploadedFile("long.pdf", pdf_with_pages(1)),
             },
             format="multipart",
         )
         self.assertEqual(response.status_code, 413)
-        self.assertEqual(Assignment.objects.count(), 0)
+        self.assertFalse(StudentSubmission.objects.exists())
 
     @override_settings(GRAIDER_MAX_RESPONSE_CHARS=5)
     def test_submission_text_limit_returns_413(self):

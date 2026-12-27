@@ -1,6 +1,6 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
-import { ProtectedLayout, PublicOnly } from './routeGuards'
+import { ProtectedLayout, PublicOnly, ReviewedQuestions } from './routeGuards'
 import { PageError } from '../components/PageError'
 import { AssignmentCreatePage } from '../pages/AssignmentCreatePage'
 import { AssignmentOverviewPage } from '../pages/AssignmentOverviewPage'
@@ -42,15 +42,20 @@ export const router = createBrowserRouter([
       { path: 'assignments/:assignmentId/overview', element: <AssignmentOverviewPage /> },
       { path: 'assignments/:assignmentId/questions', element: <AssignmentQuestionsPage /> },
       {
-        path: 'assignments/:assignmentId/reference-answers',
-        element: <AssignmentReferenceAnswersPage />,
-      },
-      { path: 'assignments/:assignmentId/rubric', element: <AssignmentRubricPage /> },
-      { path: 'assignments/:assignmentId/submissions', element: <AssignmentSubmissionsPage /> },
-      { path: 'assignments/:assignmentId/review', element: <AssignmentReviewPage /> },
-      {
-        path: 'assignments/:assignmentId/review/:submissionId',
-        element: <SubmissionReviewPage />,
+        element: <ReviewedQuestions />,
+        children: [
+          {
+            path: 'assignments/:assignmentId/reference-answers',
+            element: <AssignmentReferenceAnswersPage />,
+          },
+          { path: 'assignments/:assignmentId/rubric', element: <AssignmentRubricPage /> },
+          { path: 'assignments/:assignmentId/submissions', element: <AssignmentSubmissionsPage /> },
+          { path: 'assignments/:assignmentId/review', element: <AssignmentReviewPage /> },
+          {
+            path: 'assignments/:assignmentId/review/:submissionId',
+            element: <SubmissionReviewPage />,
+          },
+        ],
       },
       { path: '*', element: <Navigate to="/" replace /> },
     ].map((route) => ({ ...route, errorElement: <PageError /> })),

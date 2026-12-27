@@ -17,7 +17,6 @@ QUESTION_LABEL_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 MATH_HEAVY_LINE_RE = re.compile(r"(?:=|≥|≤|∈|∥|Σ|∑|λ|\^|[_{}]|[A-Za-z]\([^)]+\))")
-PAGE_NUMBER_RE = re.compile(r"^\s*\d+\s*$")
 
 UNICODE_REPLACEMENTS = {
     "\u2010": "-",
@@ -62,13 +61,18 @@ def normalize_extracted_assignment_text(raw_text: str):
     normalized_lines = []
     for raw_line in text.split("\n"):
         line = raw_line.strip()
-        if PAGE_NUMBER_RE.match(line or ""):
+        if line.isdecimal():
+            normalized_lines.append(line)
             continue
         if not line:
             if normalized_lines and normalized_lines[-1]:
                 normalized_lines.append("")
             continue
-        if normalized_lines and should_join_lines(normalized_lines[-1], line):
+        if (
+            normalized_lines
+            and not normalized_lines[-1].isdecimal()
+            and should_join_lines(normalized_lines[-1], line)
+        ):
             normalized_lines[-1] = f"{normalized_lines[-1]} {line}"
             continue
         normalized_lines.append(line)
@@ -79,12 +83,16 @@ def normalize_extracted_assignment_text(raw_text: str):
     return "\n".join(normalized_lines).strip()
 
 
-def inspect_pdf(stream, max_chars):
+def inspect_pdf(stream):
     reader = PdfReader(stream, strict=True)
     if reader.is_encrypted or not reader.pages:
         raise ValueError("Encrypted or empty PDF")
     if len(reader.pages) > settings.GRAIDER_MAX_PDF_PAGES:
         raise UploadTooLarge(f"PDF exceeds the {settings.GRAIDER_MAX_PDF_PAGES}-page limit.")
+    return reader
+
+
+def read_submission_pdf(reader, max_chars):
     chunks = []
     character_count = 0
     for page in reader.pages:
@@ -94,7 +102,7 @@ def inspect_pdf(stream, max_chars):
             raise UploadTooLarge(f"PDF text exceeds the {max_chars:,}-character limit.")
         if chunk:
             chunks.append(chunk)
-    return len(reader.pages), "\n\n".join(chunks)
+    return "\n\n".join(chunks)
 
 
 def extract_assignment_source(upload):
@@ -115,6 +123,9 @@ def extract_text_from_uploaded_file(uploaded_file, *, byte_limit, max_chars, pdf
         extracted_text = uploaded_file.read().decode("utf-8", errors="ignore").strip()
         uploaded_file.seek(0)
         check_text_length(extracted_text, max_chars)
+        # Assignment TXT is a teacher source. Preserve layout and math exactly.
+        if pdf_enabled:
+            return extracted_text, ""
         normalized = normalize_extracted_assignment_text(extracted_text)
         check_text_length(normalized, max_chars)
         return normalized, ""
@@ -122,9 +133,13 @@ def extract_text_from_uploaded_file(uploaded_file, *, byte_limit, max_chars, pdf
     if file_name.endswith(".pdf"):
         try:
             uploaded_file.seek(0)
-            _, extracted_text = inspect_pdf(uploaded_file, max_chars)
+            reader = inspect_pdf(uploaded_file)
             if pdf_enabled:
-                return "", "The original PDF will be used for AI processing."
+                return (
+                    "",
+                    "PDF saved. Choose Extract from PDF to create editable drafts, or enter text manually.",
+                )
+            extracted_text = read_submission_pdf(reader, max_chars)
             if extracted_text:
                 normalized = normalize_extracted_assignment_text(extracted_text)
                 check_text_length(normalized, max_chars)

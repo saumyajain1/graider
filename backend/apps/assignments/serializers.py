@@ -12,6 +12,7 @@ from apps.uploads import (
 )
 
 from .models import Assignment, QuestionPart
+from .readiness import has_pending_approvals
 from .services import extract_assignment_source, is_supported_text_upload
 
 
@@ -32,8 +33,10 @@ class AssignmentSerializer(serializers.ModelSerializer):
     )
     source_file_url = serializers.SerializerMethodField()
     source_filename = serializers.SerializerMethodField()
+    uses_pdf = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     question_count = serializers.SerializerMethodField()
+    approval_pending = serializers.SerializerMethodField()
     submission_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -48,9 +51,11 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "source_text_mode",
             "source_file_url",
             "source_filename",
+            "uses_pdf",
             "ingestion_notes",
             "status",
             "question_count",
+            "approval_pending",
             "submission_count",
             "created_at",
             "updated_at",
@@ -59,9 +64,11 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "id",
             "source_file_url",
             "source_filename",
+            "uses_pdf",
             "ingestion_notes",
             "status",
             "question_count",
+            "approval_pending",
             "submission_count",
             "created_at",
             "updated_at",
@@ -79,6 +86,13 @@ class AssignmentSerializer(serializers.ModelSerializer):
             )
         if uploaded_file is not None:
             check_file_size(uploaded_file, settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES)
+        if (
+            attrs.get("source_text_mode") == "text"
+            and not attrs.get("raw_assignment_text", "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"raw_assignment_text": "Enter the edited text to keep."}
+            )
         if "raw_assignment_text" in attrs:
             check_text_length(
                 attrs["raw_assignment_text"],
@@ -112,7 +126,9 @@ class AssignmentSerializer(serializers.ModelSerializer):
                     {"source_file": (note or "No extractable text was found in the uploaded file.")}
                 )
             validated_data["raw_assignment_text"] = extracted_text
-        validated_data["ingestion_notes"] = note
+        validated_data["ingestion_notes"] = (
+            "" if validated_data.get("raw_assignment_text") else note
+        )
 
         assignment = Assignment(
             teacher=self.context["request"].user,
@@ -151,7 +167,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
-        instance.ingestion_notes = note
+        instance.ingestion_notes = "" if instance.raw_assignment_text.strip() else note
         if uploaded_file is not None:
             old_storage = instance.source_file.storage
             old_name = instance.source_file.name
@@ -171,6 +187,13 @@ class AssignmentSerializer(serializers.ModelSerializer):
             else None
         )
 
+    def get_uses_pdf(self, obj) -> bool:
+        return bool(
+            obj.source_file
+            and obj.source_file.name.lower().endswith(".pdf")
+            and not obj.raw_assignment_text.strip()
+        )
+
     def get_source_filename(self, obj) -> str | None:
         return (
             (obj.source_original_filename or obj.source_file.name.split("/")[-1])
@@ -180,6 +203,9 @@ class AssignmentSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj) -> str:
         return obj.workflow_status
+
+    def get_approval_pending(self, obj) -> bool:
+        return has_pending_approvals(obj)
 
     def get_question_count(self, obj) -> int:
         return obj.question_parts.filter(part_type=QuestionPart.PartType.QUESTION).count()
@@ -213,6 +239,8 @@ class QuestionPartSerializer(serializers.ModelSerializer):
             "max_marks",
             "display_order",
             "created_by_ai",
+            "uncertainty_reason",
+            "teacher_approved",
             "created_at",
             "updated_at",
         )
@@ -223,6 +251,8 @@ class QuestionPartSerializer(serializers.ModelSerializer):
             "display_label",
             "display_order",
             "created_by_ai",
+            "uncertainty_reason",
+            "teacher_approved",
             "created_at",
             "updated_at",
         )
@@ -232,13 +262,25 @@ class QuestionPartSerializer(serializers.ModelSerializer):
             "part_type", getattr(self.instance, "part_type", QuestionPart.PartType.QUESTION)
         )
         marks = attrs.get("max_marks", getattr(self.instance, "max_marks", None))
-        if part_type == QuestionPart.PartType.QUESTION and (marks is None or marks <= 0):
+        editing_incomplete_draft = (
+            self.instance and self.instance.approval_pending and self.instance.max_marks is None
+        )
+        if part_type == QuestionPart.PartType.QUESTION and (
+            (marks is None and not editing_incomplete_draft) or (marks is not None and marks <= 0)
+        ):
             raise serializers.ValidationError(
                 {"max_marks": "Enter total marks greater than zero for each question."}
             )
         if part_type == QuestionPart.PartType.CONTEXT:
             attrs["max_marks"] = None
         return attrs
+
+    def update(self, instance, validated_data):
+        if instance.uncertainty_reason and any(
+            getattr(instance, field) != value for field, value in validated_data.items()
+        ):
+            instance.teacher_approved = False
+        return super().update(instance, validated_data)
 
     def create(self, validated_data):
         assignment = self.context["assignment"]
@@ -257,8 +299,13 @@ class QuestionPartSerializer(serializers.ModelSerializer):
         return obj.display_label
 
 
+class QuestionApprovalSerializer(serializers.Serializer):
+    updated_at = serializers.DateTimeField()
+
+
 class QuestionGenerateSerializer(serializers.Serializer):
-    replace_existing = serializers.BooleanField(default=True)
+    use_pdf = serializers.BooleanField(default=False)
+    replace_existing = serializers.BooleanField(default=False)
 
 
 class QuestionReorderSerializer(serializers.Serializer):

@@ -85,10 +85,24 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             result = generate_question_parts(self.assignment)
         self.assertEqual(sum(part.max_marks for part in result.parts), 8)
         self.assertIn(self.assignment.raw_assignment_text, parse.call_args.kwargs["user_prompt"])
-        self.assertIn("distribute its remaining marks", parse.call_args.kwargs["system_prompt"])
+        self.assertIn("Never estimate or distribute marks", parse.call_args.kwargs["system_prompt"])
 
-    def test_generated_questions_reject_missing_zero_and_nonfinite_totals(self):
-        for marks in (None, 0, -1, float("nan"), float("inf"), 1.234):
+    def test_generated_questions_flag_missing_marks_and_reject_invalid_totals(self):
+        draft = GeneratedQuestionSetSchema(parts=[{"text": "Question"}]).parts[0]
+        self.assertIsNone(draft.max_marks)
+        self.assertTrue(draft.uncertainty_reason)
+        unclear = GeneratedQuestionSetSchema(
+            parts=[
+                {
+                    "text": "Question",
+                    "max_marks": 8,
+                    "marks_uncertain": True,
+                    "uncertainty_reason": "Could be 3 or 8.",
+                }
+            ]
+        ).parts[0]
+        self.assertIsNone(unclear.max_marks)
+        for marks in (0, -1, float("nan"), float("inf"), 1.234):
             with self.subTest(marks=marks), self.assertRaises(ValidationError):
                 GeneratedQuestionSetSchema(parts=[{"text": "Question", "max_marks": marks}])
 

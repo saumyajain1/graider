@@ -1,4 +1,6 @@
-import { Navigate, Outlet } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Navigate, Outlet, useParams } from 'react-router-dom'
+import { getAssignment } from '../api/assignments'
 
 import { ApiError } from '../api/client'
 import { AppShell } from '../components/layout/AppShell'
@@ -8,6 +10,22 @@ import { useDraftSaves, WorkflowDraftProvider } from '../hooks/useDraftSaves'
 import { UnsavedChangesGuard } from '../components/UnsavedChangesGuard'
 import { LoginPage } from '../pages/LoginPage'
 import { AIJobsProvider } from '../components/AIJobsProvider'
+
+export function ReviewedQuestions() {
+  const { assignmentId } = useParams()
+  const assignment = useQuery({
+    queryKey: ['assignments', assignmentId],
+    queryFn: () => getAssignment(assignmentId!),
+    refetchOnMount: 'always',
+  })
+  if (assignment.isPending || (assignment.isFetching && !assignment.isFetchedAfterMount))
+    return <p role="status">Checking question approvals…</p>
+  if (assignment.isError)
+    return <QueryError error={assignment.error} onRetry={() => void assignment.refetch()} />
+  if (assignment.data.approval_pending)
+    return <Navigate to={`/assignments/${assignmentId}/questions`} replace />
+  return <Outlet />
+}
 
 export function ProtectedLayout() {
   const drafts = useDraftSaves()

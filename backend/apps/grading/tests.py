@@ -21,6 +21,7 @@ from .models import (
     SubmissionAnswerPart,
 )
 from .services.generation import build_shared_context, generate_question_parts
+from .services.schemas import GeneratedQuestionSetSchema
 
 
 def build_pdf(text):
@@ -512,54 +513,24 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
 
 
 class QuestionGenerationServiceTests(TestCase):
-    @patch("apps.grading.services.generation.question_set_needs_repair", return_value=False)
-    @patch("apps.grading.services.generation.OpenAIChatService.parse")
-    def test_generate_question_parts_uses_structured_pdf_parser_for_q1_split(
-        self,
-        parse_mock,
-        _needs_repair_mock,
-    ):
+    @patch("apps.grading.services.generation.OpenAIChatService")
+    def test_one_request_includes_all_sections_even_with_a_focus_hint(self, parse):
+        source = "1 Matrix notation\n[1.1] Given f(x).\n2 ∥w∥2\n42\n2 Clustering\n[2.1] Explain."
         assignment = SimpleNamespace(
-            title="Assignment 1 - Q1",
-            course_name="CPSC 440",
-            description="Covers complex matrix algebra questions",
-            raw_assignment_text=(
-                "1 Matrix Notation, Quadratics, Convexity, and Gradients [30 points]\n"
-                "Some of the notes on the course page might be useful to refresh some mathematical tools.\n"
-                "Each part is worth [3 points].\n"
-                "[1.1] Consider the function f(x). Answer: TODO\n"
-                "[1.2] Write the gradient of f from the previous question, in matrix notation. Answer: TODO\n"
-                "[1.3] Show that f is convex if A is a symmetric, positive semi-definite matrix. Answer: TODO\n"
-                "[1.4] When A is symmetric and strictly positive definite, give a linear system whose solution minimizes f in terms of x. Answer: TODO\n"
-                "[1.5] Suppose that A is not symmetric, but A + A^T is strictly positive definite. Characterize the minimizers of f. Answer: TODO\n"
-                "[1.6] Suppose that A is symmetric and only positive semi-definite. Will gradient descent necessarily find one of the solutions? Answer: TODO\n"
-                "[1.7] Show that the support vector regression objective is convex. Answer: TODO\n"
-                "[1.8] Consider weighted linear regression with an L2 regularizer. Write this function in matrix notation. Answer: TODO\n"
-                "[1.9] Assuming that v(i) >= 0 for all i, show that f from the previous part is convex. Answer: TODO\n"
-                "[1.10] Assuming that we have v(i) >= 0 for all i, give a linear system whose solution minimizes f in terms of w. Answer: TODO\n"
-                "2 K-means Clustering [25 points]\n"
-                "[2.1] Complete KMeans.loss. Answer: TODO\n"
-            ),
-            source_file=SimpleNamespace(name="cpsc440_a1_q1_question_split.pdf"),
+            title="Quiz Q1", course_name="Math", raw_assignment_text=source, teacher=None
         )
-
+        parse = parse.return_value.parse
+        parse.return_value = GeneratedQuestionSetSchema(
+            parts=[
+                {"text": "Given f(x).\n2 ∥w∥2\n42", "max_marks": 2, "source_label": "1.1"},
+                {"text": "Explain.", "source_label": "2.1"},
+            ]
+        )
         result = generate_question_parts(assignment)
-
-        self.assertEqual(len(result.parts), 11)
-        self.assertEqual(result.parts[0].part_type, "context")
-        self.assertEqual(result.parts[0].source_label, "1")
-        self.assertIn("Some of the notes on the course page", result.parts[0].text)
-        self.assertIn("Consider the function", result.parts[0].text)
-
-        question_parts = [part for part in result.parts if part.part_type == "question"]
-        self.assertEqual(len(question_parts), 10)
-        self.assertEqual(question_parts[0].source_label, "1.1")
-        self.assertEqual(question_parts[-1].source_label, "1.10")
-        self.assertTrue(all(part.parent_key == "1" for part in question_parts))
-        self.assertTrue(all(part.max_marks == 3 for part in question_parts))
-        self.assertTrue(question_parts[0].text.startswith("Consider the function"))
-        self.assertTrue(question_parts[-1].text.startswith("Assuming that we have v(i) >= 0"))
-        parse_mock.assert_not_called()
+        parse.assert_called_once()
+        self.assertIn(source, parse.call_args.kwargs["user_prompt"])
+        self.assertEqual([part.source_label for part in result.parts], ["1.1", "2.1"])
+        self.assertTrue(result.parts[1].uncertainty_reason)
 
     def test_build_shared_context_uses_context_parts_and_referenced_siblings(self):
         user = User.objects.create_user(
@@ -609,36 +580,3 @@ class QuestionGenerationServiceTests(TestCase):
         self.assertIn("Consider the function f(x)", shared_context)
         self.assertIn("Previous part 1.1", shared_context)
         self.assertIn(first_question.text, shared_context)
-
-    @patch("apps.grading.services.generation.question_set_needs_repair", return_value=False)
-    def test_generate_question_parts_ignores_formula_lines_when_finding_sections(
-        self, _needs_repair
-    ):
-        assignment = SimpleNamespace(
-            title="Assignment 1 - Q1",
-            course_name="CPSC 440",
-            description="Math-heavy prompt",
-            raw_assignment_text=(
-                "1 Matrix Notation [30 points]\n"
-                "Each part is worth [3 points].\n"
-                "[1.1] Consider the function f(x).\n"
-                "Answer: TODO\n"
-                "[1.2] Write the gradient.\n"
-                "Answer: TODO\n"
-                "[1.8] Consider weighted linear regression.\n"
-                "2 ∥w∥2\n"
-                "Answer: TODO\n"
-                "[1.9] Show that the function is convex.\n"
-                "Answer: TODO\n"
-                "[1.10] Give the minimizing linear system.\n"
-                "Answer: TODO\n"
-            ),
-            source_file=SimpleNamespace(name="cpsc440_a1_q1_question_split.pdf"),
-        )
-
-        result = generate_question_parts(assignment)
-        question_labels = [
-            part.source_label for part in result.parts if part.part_type == "question"
-        ]
-
-        self.assertEqual(question_labels, ["1.1", "1.2", "1.8", "1.9", "1.10"])

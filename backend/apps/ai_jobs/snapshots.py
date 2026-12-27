@@ -11,6 +11,7 @@ from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
+from apps.assignments.readiness import REVIEW_REQUIRED
 from apps.grading.models import GradingResult
 from apps.grading.services.openai_client import LLMConfigurationError, get_reasoning_effort
 from apps.grading.services.submission_workflow import (
@@ -23,6 +24,11 @@ from .models import AIJob
 SNAPSHOT_VERSION = 1
 PROMPT_VERSION = 1
 OUTPUT_SCHEMA_VERSION = 1
+
+
+def output_schema_version(operation):
+    # A queued extraction using the old schema cannot report uncertainty.
+    return 2 if operation == AIJob.Operation.QUESTIONS else OUTPUT_SCHEMA_VERSION
 
 
 def fingerprint(value):
@@ -51,7 +57,6 @@ def inputs_unchanged(original, current):
 def ai_configuration():
     tasks = {
         "question_generation": "OPENAI_QUESTION_MODEL",
-        "question_repair": "OPENAI_QUESTION_MODEL",
         "reference_answer": "OPENAI_ARTIFACT_MODEL",
         "rubric_generation": "OPENAI_ARTIFACT_MODEL",
         "answer_mapping": "OPENAI_MAPPING_MODEL",
@@ -84,11 +89,19 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
         .prefetch_related("rubric_criteria")
         .order_by("display_order", "id")
     )
+    if operation != AIJob.Operation.QUESTIONS and any(part.approval_pending for part in parts):
+        raise ValidationError(REVIEW_REQUIRED)
     questions = [part for part in parts if part.part_type == QuestionPart.PartType.QUESTION]
     pdf_key = None
     if operation == AIJob.Operation.QUESTIONS and not assignment.raw_assignment_text.strip():
+        if assignment.source_file and not options.get("use_pdf"):
+            raise ValidationError("Choose Extract from PDF to process the original file.")
         pdf_key = pdf_input(
             assignment.source_file, settings.GRAIDER_ASSIGNMENT_PDF_ENABLED, "assignment"
+        )
+    elif operation == AIJob.Operation.QUESTIONS and options.get("use_pdf"):
+        raise ValidationError(
+            "The assignment has edited text. Review the source before extracting."
         )
     if (
         operation == AIJob.Operation.QUESTIONS
@@ -115,7 +128,7 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
     snapshot = {
         "snapshot_version": SNAPSHOT_VERSION,
         "prompt_version": PROMPT_VERSION,
-        "output_schema_version": OUTPUT_SCHEMA_VERSION,
+        "output_schema_version": output_schema_version(operation),
         "configuration": configuration if configuration is not None else ai_configuration(),
         "operation": operation,
         "options": options,

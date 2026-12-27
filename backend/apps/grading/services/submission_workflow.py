@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.assignments.models import QuestionPart
-from apps.assignments.readiness import assignment_readiness
+from apps.assignments.readiness import REVIEW_REQUIRED, assignment_readiness, has_pending_approvals
 
 from ..models import ReferenceAnswer, StudentSubmission
 from .openai_client import LLMGenerationError
@@ -93,6 +93,8 @@ def validate_criterion_grades(question, grade):
 
 
 def validate_submission_ready_for_grading(submission):
+    if has_pending_approvals(submission.assignment):
+        raise SubmissionNotReadyError(REVIEW_REQUIRED)
     questions, _, _, _ = assignment_readiness(submission.assignment)
 
     if not questions:

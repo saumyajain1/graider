@@ -92,6 +92,7 @@ def publish(job):
                 max_marks=Decimal(str(part.max_marks)) if part.max_marks is not None else None,
                 display_order=index,
                 created_by_ai=True,
+                uncertainty_reason=part.uncertainty_reason or "",
             )
             ids.append(question.id)
         return {"assignment_id": assignment.id, "question_ids": ids}

@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,6 +20,7 @@ from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from openai import APIConnectionError, RateLimitError
+from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
@@ -99,16 +101,20 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
                 ]
             }
         elif schema == GeneratedQuestionSetSchema:
-            output = {
-                "parts": [
-                    {
-                        "part_type": "question",
-                        "source_label": "1",
-                        "text": "New question",
-                        "max_marks": 5,
-                    }
-                ]
-            }
+            output = getattr(
+                self,
+                "extraction",
+                {
+                    "parts": [
+                        {
+                            "part_type": "question",
+                            "source_label": "1",
+                            "text": "New question",
+                            "max_marks": 5,
+                        }
+                    ]
+                },
+            )
         else:
             raise AssertionError(schema)
         return SimpleNamespace(
@@ -153,6 +159,27 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(LLMUsage.objects.count(), 2)
         self.assertEqual(AIJobAttempt.objects.filter(state="succeeded").count(), 2)
 
+    def test_approved_wording_and_shared_context_reach_all_later_prompts(self):
+        self.question.text = "Explain the edited expression."
+        self.question.uncertainty_reason = "Check the expression."
+        self.question.teacher_approved = True
+        self.question.save()
+        self.context.text = "Edited setup: 42"
+        self.context.uncertainty_reason = "Check the constant."
+        self.context.teacher_approved = True
+        self.context.save()
+        for operation in ("reference_answers", "rubric"):
+            self.enqueue(operation, options={"replace_existing": True})
+            self.drain()
+        self.enqueue()
+        self.drain()
+        self.assertEqual(len(self.calls), 4)
+        for request in self.calls:
+            prompt = request["messages"][-1]["content"]
+            self.assertIn(self.context.text, prompt)
+            self.assertIn(self.question.text, prompt)
+            self.assertNotIn("Check the constant.", prompt)
+
     def test_saved_model_and_reasoning_survive_env_changes(self):
         with patch.dict(
             os.environ,
@@ -182,12 +209,42 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(job.state, "succeeded")
         self.assertEqual(self.assignment.question_parts.get().text, "New question")
 
-    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
     def test_pdf_extraction_sends_original_privately_and_replays_saved_response(self):
-        content = pdf_with_pages(2)
+        # An image-only assignment contains no searchable text.
+        pages = [Image.new("RGB", (480, 240), "white") for _ in range(2)]
+        ImageDraw.Draw(pages[0]).text(
+            (20, 30), "Given\n42\n1. Calculate x. [5 marks]", fill="black"
+        )
+        ImageDraw.Draw(pages[1]).text((20, 30), "2. Explain your work.", fill="black")
+        buffer = BytesIO()
+        pages[0].save(buffer, format="PDF", save_all=True, append_images=pages[1:])
+        content = buffer.getvalue()
+        self.extraction = {
+            "parts": [
+                {
+                    "part_type": "context",
+                    "text": "Given\n42",
+                    "parent_key": "group",
+                    "uncertainty_reason": "Confirm 42.",
+                },
+                {
+                    "source_label": "1",
+                    "text": "Calculate x.",
+                    "parent_key": "group",
+                    "max_marks": 5,
+                },
+                {
+                    "source_label": "2",
+                    "text": "Explain your work.",
+                    "parent_key": "group",
+                    "max_marks": None,
+                },
+            ]
+        }
         self.assignment.raw_assignment_text = ""
         self.assignment.source_file.save("private-student.pdf", ContentFile(content))
-        job = self.enqueue("questions")
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
         key = self.assignment.source_file.name
         self.assertEqual(job.input_snapshot["pdf_key"], key)
         receipt = str(JobDetailSerializer(job).data)
@@ -215,6 +272,15 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(job.state, JobState.SUCCEEDED)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(LLMUsage.objects.count(), 1)
+        setup, first, second = self.assignment.question_parts.all()
+        self.assertEqual(setup.text, "Given\n42")
+        self.assertTrue(setup.approval_pending)
+        self.assertEqual(first.source_label, "1")
+        self.assertEqual(first.max_marks, 5)
+        self.assertEqual(second.source_label, "2")
+        self.assertEqual(second.parent_key, setup.parent_key)
+        self.assertIsNone(second.max_marks)
+        self.assertTrue(second.approval_pending)
 
     @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
     def test_submission_pdf_only_goes_to_mapping_and_replacement_blocks_publication(self):
@@ -234,11 +300,11 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(job.state, JobState.SUPERSEDED)
         self.assertFalse(GradingResult.objects.exists())
 
-    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
     def test_inaccessible_pdf_fails_before_reservation_and_keeps_credentials_private(self):
         self.assignment.raw_assignment_text = ""
         self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
-        job = self.enqueue("questions")
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
         with patch.object(default_storage, "open", side_effect=OSError("secret-signed-url")):
             self.drain()
         job.refresh_from_db()
@@ -248,22 +314,22 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(self.calls)
         self.assertFalse(LLMUsage.objects.exists())
 
-    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
     def test_pdf_removed_during_request_preserves_existing_questions(self):
         self.assignment.raw_assignment_text = ""
         self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
-        job = self.enqueue("questions")
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
         self.callback = lambda _: default_storage.delete(job.input_snapshot["pdf_key"])
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, JobState.FAILED)
         self.assertTrue(self.assignment.question_parts.filter(pk=self.question.pk).exists())
 
-    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
     def test_corrupt_saved_pdf_does_not_reach_provider_or_usage(self):
         self.assignment.raw_assignment_text = ""
         self.assignment.source_file.save("corrupt.pdf", ContentFile(b"invalid"))
-        job = self.enqueue("questions")
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, JobState.FAILED)
@@ -271,12 +337,12 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(self.calls)
         self.assertFalse(LLMUsage.objects.exists())
 
-    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
     def test_provider_error_cannot_echo_pdf_in_logs_or_job_detail(self):
         content = pdf_with_pages(1)
         self.assignment.raw_assignment_text = ""
         self.assignment.source_file.save("work.pdf", ContentFile(content))
-        job = self.enqueue("questions")
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
         encoded = base64.b64encode(content).decode()
 
         def reject(request):

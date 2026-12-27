@@ -105,7 +105,7 @@ def enqueue_job(
     allowed = (
         {"question_part_id", "replace_existing"}
         if operation in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC)
-        else {"replace_existing"}
+        else {"replace_existing", "use_pdf"}
         if operation == AIJob.Operation.QUESTIONS
         else {"regrade"}
         if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH)
@@ -134,7 +134,10 @@ def enqueue_job(
             "question_part_id": options.get("question_part_id"),
         }
     elif operation == AIJob.Operation.QUESTIONS:
-        options = {"replace_existing": options.get("replace_existing", False)}
+        options = {
+            "replace_existing": options.get("replace_existing", False),
+            "use_pdf": options.get("use_pdf", False),
+        }
     elif operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
         options = {"regrade": options.get("regrade", False)}
     intent = fingerprint(

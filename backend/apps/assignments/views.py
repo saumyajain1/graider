@@ -17,6 +17,7 @@ from config.schema import api_schema
 from .models import Assignment, QuestionPart
 from .serializers import (
     AssignmentSerializer,
+    QuestionApprovalSerializer,
     QuestionGenerateSerializer,
     QuestionPartSerializer,
     QuestionReorderSerializer,
@@ -43,9 +44,11 @@ class TeacherScopedView(APIView):
             teacher=self.request.user,
         )
 
-    def get_question(self, question_id):
+    def get_question(self, question_id, *, lock=False):
         return get_object_or_404(
-            QuestionPart.objects.select_related("assignment", "assignment__teacher"),
+            QuestionPart.objects.select_for_update()
+            if lock
+            else QuestionPart.objects.select_related("assignment", "assignment__teacher"),
             id=question_id,
             assignment__teacher=self.request.user,
         )
@@ -189,8 +192,9 @@ class QuestionGenerateView(TeacherScopedView):
 class QuestionDetailView(TeacherScopedView):
     parser_classes = [JSONParser]
 
+    @transaction.atomic
     def patch(self, request, question_id):
-        question = self.get_question(question_id)
+        question = self.get_question(question_id, lock=True)
         serializer = QuestionPartSerializer(question, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         question = serializer.save()
@@ -202,6 +206,32 @@ class QuestionDetailView(TeacherScopedView):
         question.delete()
         normalize_question_order(assignment)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    post=api_schema(request=QuestionApprovalSerializer, response=QuestionPartSerializer)
+)
+class QuestionApprovalView(TeacherScopedView):
+    parser_classes = [JSONParser]
+
+    @transaction.atomic
+    def post(self, request, question_id):
+        question = self.get_question(question_id, lock=True)
+        serializer = QuestionApprovalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if question.updated_at != serializer.validated_data["updated_at"]:
+            return Response(
+                {"detail": "This item changed. Reload and review it before approving."}, status=409
+            )
+        if not question.uncertainty_reason:
+            return Response({"detail": "Only flagged items need approval."}, status=400)
+        if question.part_type == QuestionPart.PartType.QUESTION and not question.max_marks:
+            return Response(
+                {"detail": "Enter and save positive marks before approving."}, status=400
+            )
+        question.teacher_approved = True
+        question.save(update_fields=("teacher_approved", "updated_at"))
+        return Response(QuestionPartSerializer(question).data)
 
 
 @extend_schema_view(
@@ -251,7 +281,14 @@ class AssignmentSourcePreviewView(TeacherScopedView):
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["source_file"]
         text, notes = extract_assignment_source(upload)
-        if not text.strip() and not upload.name.lower().endswith(".pdf"):
+        if upload.name.lower().endswith(".pdf"):
+            return Response(
+                {
+                    "extracted_text": "",
+                    "ingestion_notes": "Save the PDF, then choose Extract from PDF on Questions to review editable drafts.",
+                }
+            )
+        if not text.strip():
             return Response(
                 {"detail": notes or "No extractable text was found in this file."}, status=400
             )

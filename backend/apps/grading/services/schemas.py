@@ -6,10 +6,24 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 class GeneratedQuestionPartSchema(BaseModel):
     part_type: Literal["context", "question"] = "question"
-    source_label: str | None = None
+    source_label: str | None = Field(default=None, max_length=100)
     text: str = Field(min_length=1)
     max_marks: float | None = None
-    parent_key: str | None = None
+    parent_key: str | None = Field(default=None, max_length=50)
+    uncertainty_reason: str | None = None
+    marks_uncertain: bool = False
+
+    @field_validator("text", "source_label", "parent_key", "uncertainty_reason")
+    @classmethod
+    def reject_null_characters(cls, value):
+        if value is not None and "\x00" in value:
+            raise ValueError("Extracted fields cannot contain null characters.")
+        return value
+
+    @field_validator("uncertainty_reason")
+    @classmethod
+    def clean_reason(cls, value):
+        return (value or "").strip() or None
 
     @field_validator("max_marks")
     @classmethod
@@ -30,10 +44,19 @@ class GeneratedQuestionSetSchema(BaseModel):
     parts: list[GeneratedQuestionPartSchema] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def require_scored_marks(self):
+    def validate_extracted_parts(self):
         questions = [part for part in self.parts if part.part_type == "question"]
-        if not questions or any(part.max_marks is None for part in questions):
-            raise ValueError("Every scored question must have a positive total mark allocation.")
+        if not questions:
+            raise ValueError("Include at least one scored question.")
+        for part in self.parts:
+            if not part.text.strip():
+                raise ValueError("Each item needs readable text.")
+            if part.part_type == "context":
+                part.max_marks = None
+            elif part.marks_uncertain or part.max_marks is None:
+                part.max_marks = None
+                if not part.uncertainty_reason:
+                    part.uncertainty_reason = "Marks are missing or unclear. Enter the total marks."
         return self
 
 

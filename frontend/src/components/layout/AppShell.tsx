@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useEffect, type PropsWithChildren } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 
+import { getAssignment } from '../../api/assignments'
 import { ProfileMenu } from './ProfileMenu'
 import { PublicLinks } from '../PublicLinks'
 import { AIJobsPanel } from '../AIJobsPanel'
@@ -17,6 +19,13 @@ export function AppShell({ children }: PropsWithChildren) {
   const location = useLocation()
   const assignmentId = getAssignmentId(location.pathname)
 
+  const { data: assignment } = useQuery({
+    queryKey: ['assignments', assignmentId],
+    queryFn: () => getAssignment(assignmentId!),
+    enabled: Boolean(assignmentId),
+  })
+  const reviewRequired = assignment?.approval_pending
+
   const navItems: NavigationItem[] = [
     { label: 'Dashboard', to: '/' },
     ...[
@@ -28,7 +37,10 @@ export function AppShell({ children }: PropsWithChildren) {
       { label: 'Review', path: 'review' },
     ].map(({ label, path }) => ({
       label,
-      to: assignmentId ? `/assignments/${assignmentId}/${path}` : null,
+      to:
+        assignmentId && (!reviewRequired || path === 'overview' || path === 'questions')
+          ? `/assignments/${assignmentId}/${path}`
+          : null,
     })),
   ]
 
@@ -90,7 +102,11 @@ export function AppShell({ children }: PropsWithChildren) {
                     key={item.label}
                     type="button"
                     disabled
-                    title="Open an assignment to use this page."
+                    title={
+                      reviewRequired
+                        ? 'Approve flagged items in Questions first.'
+                        : 'Open an assignment to use this page.'
+                    }
                     className="block cursor-not-allowed rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left text-sm text-slate-400/60"
                   >
                     {item.label}

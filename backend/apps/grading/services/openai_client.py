@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.files.storage import default_storage
 from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
 
-from apps.assignments.services import inspect_pdf
+from apps.assignments.services import inspect_pdf, read_submission_pdf
 from config.ai_metrics import provider_timing
 
 from ..models import LLMUsage
@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 OPERATION_OUTPUT_CAPS = {
     "question_generation": 8192,
-    "question_repair": 4096,
     "reference_answer": 3072,
     "rubric_generation": 3072,
     "answer_mapping": 3072,
@@ -26,7 +25,6 @@ OPERATION_OUTPUT_CAPS = {
 }
 OPERATION_REASONING_SETTINGS = {
     "question_generation": ("OPENAI_QUESTION_REASONING_EFFORT", "medium"),
-    "question_repair": ("OPENAI_QUESTION_REPAIR_REASONING_EFFORT", "low"),
     "reference_answer": ("OPENAI_REFERENCE_REASONING_EFFORT", "medium"),
     "rubric_generation": ("OPENAI_RUBRIC_REASONING_EFFORT", "medium"),
     "answer_mapping": ("OPENAI_MAPPING_REASONING_EFFORT", "low"),
@@ -132,7 +130,13 @@ def pdf_content(key, operation, prompt):
             data = stream.read(byte_limit + 1)
         if len(data) > byte_limit:
             raise PDFInputError()
-        pages, extracted_text = inspect_pdf(BytesIO(data), text_limit)
+        reader = inspect_pdf(BytesIO(data))
+        pages = len(reader.pages)
+        if operation == "question_generation":
+            # Reserve text headroom without interpreting the PDF locally.
+            text_tokens = min(len(data), text_limit)
+        else:
+            text_tokens = len(read_submission_pdf(reader, text_limit).encode("utf-8"))
     except Exception:
         # Storage errors can include signed URLs. Keep exception details private.
         raise PDFInputError() from None
@@ -148,7 +152,7 @@ def pdf_content(key, operation, prompt):
             },
         },
     ]
-    return content, len(extracted_text.encode("utf-8")) + pages * PDF_PAGE_IMAGE_TOKENS
+    return content, text_tokens + pages * PDF_PAGE_IMAGE_TOKENS
 
 
 class OpenAIChatService:

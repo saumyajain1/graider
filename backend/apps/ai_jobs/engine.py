@@ -25,7 +25,7 @@ from .models import ACTIVE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .publication import inputs_match, lock_inputs, publish
 from .recipes import execute_recipe
 from .services import lock_coordinator
-from .snapshots import OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, SNAPSHOT_VERSION
+from .snapshots import PROMPT_VERSION, SNAPSHOT_VERSION, output_schema_version
 
 
 def supported(job):
@@ -34,7 +34,7 @@ def supported(job):
         job.version == SNAPSHOT_VERSION
         and snapshot.get("snapshot_version") == SNAPSHOT_VERSION
         and snapshot.get("prompt_version") == PROMPT_VERSION
-        and snapshot.get("output_schema_version") == OUTPUT_SCHEMA_VERSION
+        and snapshot.get("output_schema_version") == output_schema_version(job.operation)
     )
 
 
