@@ -196,12 +196,19 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(self.calls[-1]["model"], "saved-model")
         self.assertEqual(self.calls[-1]["reasoning_effort"], "low")
 
+    def assert_content_cleared(self, job):
+        job.refresh_from_db()
+        self.assertEqual(set(job.input_snapshot), {"options"})
+        self.assertFalse(job.steps.exclude(checkpoint={}).exists())
+        self.assertFalse(AIJobAttempt.objects.filter(step__job=job).exclude(output={}).exists())
+
     def test_generation_publishes_all_three_artifact_types(self):
         for operation in ("reference_answers", "rubric"):
             job = self.enqueue(operation, options={"replace_existing": True})
             self.drain()
             job.refresh_from_db()
             self.assertEqual(job.state, "succeeded")
+            self.assert_content_cleared(job)
         self.question.refresh_from_db()
         self.assertEqual(self.question.reference_answer.answer_text, "New model answer")
         self.assertEqual(self.question.rubric_criteria.get().title, "New criterion")
@@ -209,6 +216,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
+        self.assert_content_cleared(job)
         self.assertEqual(self.assignment.question_parts.get().text, "New question")
 
     @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
@@ -314,6 +322,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded", job.error_message)
+        self.assert_content_cleared(job)
         self.assertEqual(len(self.calls), 3)
         self.assertIn("2+2=\n5", self.calls[1]["messages"][-1]["content"])
         self.assertFalse(job.steps.exclude(checkpoint={}).exists())
@@ -344,6 +353,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertNotIn("map", full.steps.values_list("key", flat=True))
         self.drain()
         full.refresh_from_db()
+        self.assert_content_cleared(full)
         self.assertEqual(full.state, "succeeded", full.error_message)
         self.assertEqual(len(self.calls), 6)
         self.assertIn("Corrected line\n42", self.calls[-2]["messages"][-1]["content"])
@@ -440,6 +450,25 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(LLMUsage.objects.count(), 1)
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
+
+    def test_interrupted_response_cannot_replace_a_later_teacher_edit(self):
+        job = self.enqueue("reference_answers", options={"replace_existing": True})
+        step_id, token = claim_next()
+        step = AIJobStep.objects.select_related("job").get(pk=step_id)
+        execute_recipe(step, RecipeService(step, token, client=self.provider_client))
+        self.assertTrue(step.attempts.exclude(output={}).exists())
+        reference = self.question.reference_answer
+        reference.answer_text = "Teacher correction after interruption"
+        reference.save()
+        AIJobStep.objects.filter(pk=step_id).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.drain()
+        self.assert_content_cleared(job)
+        self.assertEqual(job.state, "superseded")
+        reference.refresh_from_db()
+        self.assertEqual(reference.answer_text, "Teacher correction after interruption")
+        self.assertEqual(len(self.calls), 1)
 
     def test_stale_owner_cannot_checkpoint_or_extend_expired_lease(self):
         self.enqueue()
@@ -571,6 +600,9 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         children = dict(parent.children.values_list("submission_id", "state"))
         self.assertEqual(children[self.submission.pk], "superseded")
         self.assertEqual(children[other.pk], "succeeded")
+        self.assert_content_cleared(parent)
+        for child in parent.children.all():
+            self.assert_content_cleared(child)
         result.refresh_from_db()
         self.assertEqual(result.feedback, "Updated by teacher")
 
@@ -900,14 +932,13 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(GradingResult.objects.get().score, 3)
         self.assertEqual(job.completed_steps, 1)
 
-    def test_deleted_assignment_supersedes_saved_result_without_publishing(self):
+    def test_deleted_assignment_rejects_late_response_and_keeps_usage(self):
         job = self.enqueue("reference_answers", options={"replace_existing": True})
         self.callback = lambda kwargs: self.assignment.delete()
         self.run_step()
         self.assertIsNone(claim_next())
-        job.refresh_from_db()
-        self.assertEqual(job.state, "superseded")
-        self.assertIsNone(job.assignment_id)
+        self.assertFalse(AIJob.objects.filter(pk=job.pk).exists())
+        self.assertFalse(AIJobAttempt.objects.exists())
         self.assertEqual(LLMUsage.objects.get().total_tokens, 130)
 
     def test_deleted_job_does_not_crash_worker_or_erase_existing_usage(self):

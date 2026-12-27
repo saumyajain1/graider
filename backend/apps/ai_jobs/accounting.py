@@ -7,7 +7,7 @@ from apps.grading.models import LLMUsage
 from apps.grading.services.openai_client import OpenAIChatService
 from apps.grading.services.usage import finish_usage, reserve_usage
 
-from .models import AIJob, AIJobAttempt, AIJobStep, JobState
+from .models import ACTIVE_STATES, RETRYABLE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .services import lock_coordinator
 
 
@@ -67,7 +67,11 @@ class AttemptAccounting:
                     else AIJobAttempt.State.FAILED
                 )
             )
-            AIJobAttempt.objects.filter(pk=self.attempt_id).update(
+            # Always settle usage, but a lost lease may have already published or
+            # superseded this job. Never repopulate a cleared provider response.
+            AIJobAttempt.objects.filter(
+                pk=self.attempt_id, step__job__state__in=(*ACTIVE_STATES, *RETRYABLE_STATES)
+            ).update(
                 state=state,
                 output=output or {},
                 provider_request_id=kwargs.get("request_id") or "",

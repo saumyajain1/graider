@@ -17,7 +17,7 @@ from apps.grading.services.schemas import (
 )
 from apps.grading.services.submission_workflow import calculate_submission_total
 
-from .models import AIJob, AIJobAttempt
+from .models import AIJob
 from .snapshots import capture_inputs, fingerprint, inputs_unchanged
 
 
@@ -180,10 +180,6 @@ def publish(job):
         result.confidence_score = data["confidence"]
         result.needs_review = data["needs_review"]
         result.save()
-    # Once the complete grade is published, recovery no longer needs a second
-    # copy of the transcription in mapping responses or per-question checkpoints.
-    job.steps.update(checkpoint={})
-    AIJobAttempt.objects.filter(step__job=job, step__key="map").update(output={})
     if not job.input_snapshot["options"].get("question_part_id"):
         submission.removed_questions = {}
     submission.total_score = calculate_submission_total(submission)

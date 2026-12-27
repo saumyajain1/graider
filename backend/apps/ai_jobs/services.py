@@ -48,6 +48,21 @@ def lock_coordinator():
     AIJobCoordinator.objects.select_for_update().get(pk=1)
 
 
+def clear_job_content(job):
+    """Under the coordinator lock, discard recipes once replay is no longer possible."""
+    options = job.input_snapshot.get("options", {})
+    receipt = {
+        "options": {
+            key: options[key] for key in ("question_part_id", "replace_existing") if key in options
+        }
+    }
+    # The only permitted replacement of an immutable recipe is this one-way reduction.
+    AIJob.objects.filter(pk=job.pk).update(input_snapshot=receipt)
+    job.input_snapshot = receipt
+    job.steps.exclude(checkpoint={}).update(checkpoint={})
+    AIJobAttempt.objects.filter(step__job=job).exclude(output={}).update(output={})
+
+
 def check_capacity(owner, additional):
     executable = AIJob.objects.filter(state__in=ACTIVE_STATES).exclude(
         operation=AIJob.Operation.BATCH
@@ -398,6 +413,7 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
                 child.finished_at = timezone.now()
                 child.targets.update(active=False)
                 child.save(update_fields=("state", "finished_at", "updated_at"))
+                clear_job_content(child)
             if job.operation == AIJob.Operation.BATCH:
                 # One stale student must not strand other paused/failed students.
                 remaining = (

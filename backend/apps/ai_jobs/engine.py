@@ -24,7 +24,7 @@ from .accounting import ClaimLost, RecipeService, assert_claim
 from .models import ACTIVE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .publication import inputs_match, lock_inputs, publish
 from .recipes import execute_recipe
-from .services import lock_coordinator
+from .services import clear_job_content, lock_coordinator
 from .snapshots import PROMPT_VERSION, SNAPSHOT_VERSION, output_schema_version
 
 
@@ -44,6 +44,8 @@ def set_state(job, state, code="", message=""):
     job.state, job.error_code, job.error_message = state, code, message
     job.finished_at = None if state in ACTIVE_STATES else timezone.now()
     job.save(update_fields=("state", "error_code", "error_message", "finished_at", "updated_at"))
+    if state in (JobState.SUCCEEDED, JobState.SUPERSEDED):
+        clear_job_content(job)
     if state not in ACTIVE_STATES:
         job.targets.update(active=False)
     job.steps.exclude(state=JobState.SUCCEEDED).update(
@@ -80,6 +82,8 @@ def refresh_parent(parent_id):
     parent.save(
         update_fields=("completed_steps", "total_steps", "state", "finished_at", "updated_at")
     )
+    if states <= {JobState.SUCCEEDED, JobState.SUPERSEDED}:
+        clear_job_content(parent)
 
 
 def recover_expired(now):

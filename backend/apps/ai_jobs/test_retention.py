@@ -6,10 +6,14 @@ from uuid import uuid4
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import transaction
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from apps.grading.models import GradingResult, LLMUsage, ReferenceAnswer
+from apps.assignments.models import Assignment
+from apps.grading.models import GradingResult, LLMUsage, ReferenceAnswer, SubmissionImport
 
 from .models import AIJob, AIJobAttempt, AIJobStep, AIJobTarget
 from .retention import prune_jobs
@@ -51,6 +55,76 @@ class RetentionTests(JobFixtures, TestCase):
             output={"saved": "response"},
         )
         return usage
+
+    def test_assignment_delete_rolls_back_then_cascades_and_removes_uploads_on_commit(self):
+        client = APIClient()
+        client.force_authenticate(self.owner)
+        url = reverse("assignment-detail", args=[self.assignment.pk])
+        batch = self.job(state="running")
+        child = self.job(parent=batch)
+        standalone = self.job(state="failed")
+        for job in (batch, child, standalone):
+            AIJob.objects.filter(pk=job.pk).update(input_snapshot={"text": "synthetic work"})
+            AIJobTarget.objects.create(job=job, key=str(job.pk))
+        self.attempt(child)
+        self.attempt(standalone)
+        other = Assignment.objects.create(teacher=self.owner, title="Keep")
+        unrelated = self.job()
+        AIJob.objects.filter(pk=unrelated.pk).update(assignment=other, submission=None)
+        self.attempt(unrelated)
+        usage_ids = set(LLMUsage.objects.values_list("pk", flat=True))
+        imported = SubmissionImport(
+            assignment=self.assignment, original_filename="class.csv", row_count=1
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            self.settings(
+                MEDIA_ROOT=folder,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {
+                        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+                    },
+                },
+            ),
+        ):
+            files = [
+                self.assignment.source_file,
+                self.submission.response_file,
+                imported.source_file,
+            ]
+            for upload, name in zip(files, ["assignment.pdf", "answer.pdf", "class.csv"]):
+                upload.save(name, ContentFile(b"synthetic work"))
+
+            def check_files(expected):
+                for upload in files:
+                    self.assertEqual(upload.storage.exists(upload.name), expected)
+
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                with transaction.atomic():
+                    self.assertEqual(client.delete(url).status_code, 204)
+                    self.assertFalse(AIJob.objects.filter(pk=child.pk).exists())
+                    transaction.set_rollback(True)
+            self.assertFalse(callbacks)
+            check_files(True)
+            self.assertTrue(Assignment.objects.filter(pk=self.assignment.pk).exists())
+            self.assertEqual(
+                AIJob.objects.get(pk=child.pk).input_snapshot["text"], "synthetic work"
+            )
+            self.assertEqual(
+                AIJobAttempt.objects.filter(step__job=child).get().output, {"saved": "response"}
+            )
+
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(client.delete(url).status_code, 204)
+                check_files(True)
+            check_files(False)
+
+        self.assertEqual(list(AIJob.objects.all()), [unrelated])
+        self.assertEqual(AIJobStep.objects.get().job_id, unrelated.pk)
+        self.assertEqual(AIJobAttempt.objects.get().step.job_id, unrelated.pk)
+        self.assertFalse(AIJobTarget.objects.exists())
+        self.assertSetEqual(set(LLMUsage.objects.values_list("pk", flat=True)), usage_ids)
 
     def test_command_previews_by_default_and_apply_removes_only_diagnostics(self):
         job = self.job()

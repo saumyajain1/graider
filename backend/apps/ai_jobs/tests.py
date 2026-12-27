@@ -450,16 +450,36 @@ class ControlTests(JobFixtures, TestCase):
         self.assertEqual(usage.reserved_tokens, 2500)
         self.assertEqual(step.attempts.count(), 1)
 
-    def test_changed_inputs_supersede_job_and_release_target_without_erasing_checkpoints(self):
-        job = self.fail_job(self.enqueue())
-        self.question.text = "Changed question"
-        self.question.save()
+    def test_retry_discards_saved_work_after_teacher_replaces_an_answer(self):
+        answer = SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="Original answer"
+        )
+        job = self.fail_job(self.enqueue(options={"regrade": True}))
+        self.assertIn("Original answer", str(job.input_snapshot))
+        step = job.steps.first()
+        step.checkpoint = {"text": "Original answer"}
+        step.save()
+        attempt = AIJobAttempt.objects.create(
+            step=step,
+            number=1,
+            claim_token=uuid.uuid4(),
+            state="succeeded",
+            output={"text": "Original answer"},
+        )
+        answer.answer_text = "Teacher correction"
+        answer.save()
         with self.assertRaises(JobConflict):
             retry_job(owner=self.owner, job_id=job.id)
         job.refresh_from_db()
+        step.refresh_from_db()
+        attempt.refresh_from_db()
+        answer.refresh_from_db()
         self.assertEqual(job.state, JobState.SUPERSEDED)
         self.assertFalse(job.targets.filter(active=True).exists())
-        self.assertEqual(job.steps.count(), 2)
+        self.assertNotIn("Original answer", str(job.input_snapshot))
+        self.assertEqual(step.checkpoint, {})
+        self.assertEqual(attempt.output, {})
+        self.assertEqual(answer.answer_text, "Teacher correction")
 
     def test_deleted_submission_is_retained_as_superseded_diagnostic(self):
         job = self.fail_job(self.enqueue())

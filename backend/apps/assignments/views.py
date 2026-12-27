@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps.ai_jobs.admission import background_response
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
+from apps.ai_jobs.services import lock_coordinator
 from apps.grading.services import saved_work
 from apps.uploads import delete_upload_after_commit, private_file_response
 from config.schema import api_schema
@@ -114,8 +115,12 @@ class AssignmentDetailView(TeacherScopedView):
         return Response(AssignmentSerializer(assignment, context={"request": request}).data)
 
     def delete(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
         with transaction.atomic():
+            # Serialize cascade collection with admission, checkpoints and publication.
+            lock_coordinator()
+            assignment = get_object_or_404(
+                Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+            )
             delete_upload_after_commit(assignment.source_file)
             for submission in assignment.submissions.all():
                 delete_upload_after_commit(submission.response_file)

@@ -201,6 +201,14 @@ Set `GRAIDER_AI_JOBS_ENABLED=false` and restart both processes together to pause
 
 Prefer pausing the current image when diagnosing a fault. Rollback images must support the stored snapshot/prompt/output versions and asynchronous API. Older synchronous images are not compatible rollback targets. Current job versions are all 1. Do not force replay by editing snapshots/checkpoints. Closing the browser does not cancel a job, but execution cannot continue while Render itself is stopped.
 
+### Assignment deletion and AI job retention
+
+Deleting an assignment removes its submissions, published results and entire AI job tree in one database transaction, even when a worker is waiting for a response. The app schedules deletion of the assignment file, student uploads and original CSV files after commit. A rollback keeps the records and files. A late provider response can settle usage charges but cannot recreate the job. Quota and billing records survive.
+
+On successful publication, the app clears saved job inputs (including previous answers used for regrading), intermediate results and provider response bodies. Job status, result IDs and the options needed for display remain. A failed or interrupted job keeps recovery data while it can resume. If the teacher changes the inputs, the worker or retry check marks the old job as superseded and clears its saved work.
+
+This describes the active application database and upload storage. Deleting an assignment cannot recall a request already sent to the AI provider. AI provider copies, database backups and storage backups follow their own retention policies. The worker does not purge those backups.
+
 Preview old job-record cleanup:
 
 ```sh
