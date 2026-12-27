@@ -140,6 +140,31 @@ class RubricCriterionCreateSerializer(serializers.Serializer):
         return value
 
 
+class SubmissionSummarySerializer(serializers.ModelSerializer):
+    has_grades = serializers.BooleanField(read_only=True)
+    extraction_count = serializers.IntegerField(read_only=True)
+    grading_count = serializers.IntegerField(read_only=True)
+    stale_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = StudentSubmission
+        fields = (
+            "id",
+            "student_name",
+            "student_identifier",
+            "grading_status",
+            "total_score",
+            "upload_source",
+            "created_at",
+            "finalized_at",
+            "has_grades",
+            "extraction_count",
+            "grading_count",
+            "stale_count",
+        )
+        read_only_fields = fields
+
+
 class StudentSubmissionSerializer(serializers.ModelSerializer):
     has_grades = serializers.SerializerMethodField()
 

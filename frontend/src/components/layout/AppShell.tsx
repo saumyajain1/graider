@@ -34,7 +34,6 @@ export function AppShell({ children }: PropsWithChildren) {
       { label: 'Reference answers', path: 'reference-answers' },
       { label: 'Rubric', path: 'rubric' },
       { label: 'Submissions', path: 'submissions' },
-      { label: 'Review', path: 'review' },
     ].map(({ label, path }) => ({
       label,
       to:
@@ -51,19 +50,17 @@ export function AppShell({ children }: PropsWithChildren) {
         ? 'Your account'
         : location.pathname.includes('/review/')
           ? 'Student review'
-          : location.pathname.endsWith('/review')
-            ? 'Review queue'
-            : location.pathname.endsWith('/reference-answers')
-              ? 'Reference answers'
-              : location.pathname.endsWith('/rubric')
-                ? 'Rubric builder'
-                : location.pathname.endsWith('/submissions')
-                  ? 'Submission intake'
-                  : location.pathname.endsWith('/questions')
-                    ? 'Question setup'
-                    : location.pathname === '/assignments/new'
-                      ? 'Create assignment'
-                      : 'Assignment overview'
+          : location.pathname.endsWith('/reference-answers')
+            ? 'Reference answers'
+            : location.pathname.endsWith('/rubric')
+              ? 'Rubric builder'
+              : location.pathname.endsWith('/submissions')
+                ? 'Submissions'
+                : location.pathname.endsWith('/questions')
+                  ? 'Question setup'
+                  : location.pathname === '/assignments/new'
+                    ? 'Create assignment'
+                    : 'Assignment overview'
 
   useEffect(() => {
     document.title = `${pageTitle} | Graider`

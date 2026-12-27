@@ -56,6 +56,23 @@ export type StudentSubmission = {
   updated_at: string
 }
 
+export type SubmissionSummary = Pick<
+  StudentSubmission,
+  | 'id'
+  | 'student_name'
+  | 'student_identifier'
+  | 'upload_source'
+  | 'has_grades'
+  | 'grading_status'
+  | 'total_score'
+  | 'finalized_at'
+  | 'created_at'
+> & {
+  extraction_count: number
+  grading_count: number
+  stale_count: number
+}
+
 export type SubmissionImport = {
   id: number
   original_filename: string
@@ -198,7 +215,7 @@ export function generateRubric(
 }
 
 export function listSubmissions(assignmentId: string) {
-  return apiRequest<StudentSubmission[]>(`/api/assignments/${assignmentId}/submissions`)
+  return apiRequest<SubmissionSummary[]>(`/api/assignments/${assignmentId}/submissions`)
 }
 
 export function listSubmissionImports(assignmentId: string) {

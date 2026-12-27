@@ -224,7 +224,11 @@ def enqueue_job(
                 # Inspect only limit+1 rows before rejecting an oversized batch.
                 submissions = list(queryset[: settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS + 1])
                 if len(submissions) > settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS:
-                    raise ValidationError("Too many eligible submissions for one grading batch.")
+                    limit = settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS
+                    raise ValidationError(
+                        "Too many eligible submissions for one grading batch. "
+                        f"The limit is {limit}. Grade students individually using the actions in Submissions."
+                    )
                 if not submissions:
                     raise ValidationError("There are no eligible submissions to grade.")
             if (

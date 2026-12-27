@@ -485,6 +485,9 @@ function ReviewEditor({
 
 export function SubmissionReviewPage() {
   const { assignmentId, submissionId } = useParams()
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [submissionId])
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
   const jobs = useAIJobs()
@@ -500,6 +503,7 @@ export function SubmissionReviewPage() {
 
   const gradingQuery = useQuery({
     queryKey: ['submissions', submissionId, 'grading'],
+    refetchOnMount: 'always',
     queryFn: () => getSubmissionGrading(Number(submissionId)),
     enabled: Boolean(submissionId),
     retry: (failures, error) =>
@@ -761,9 +765,6 @@ export function SubmissionReviewPage() {
       </section>
 
       <div className="flex flex-wrap gap-3">
-        <WorkflowBack to={`/assignments/${assignment.id}/review`}>
-          Back to review queue
-        </WorkflowBack>
         <WorkflowBack to={`/assignments/${assignment.id}/submissions`}>
           Back to submissions
         </WorkflowBack>

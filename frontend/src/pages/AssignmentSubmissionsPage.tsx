@@ -14,20 +14,21 @@ import {
   listSubmissions,
   listReferenceAnswers,
   listRubric,
-  type StudentSubmission,
+  type SubmissionSummary,
 } from '../api/grading'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { useConfirmation } from '../hooks/useConfirmation'
 import { DocumentUpload } from '../components/DocumentUpload'
 import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
+import { AIJobNotice } from '../components/AIJobNotice'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
-import { WorkflowBack, WorkflowContinue } from '../components/WorkflowNavigation'
+import { WorkflowBack } from '../components/WorkflowNavigation'
 import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraftSaves'
 import { SubmissionTable } from '../components/SubmissionTable'
 import { marksInCents } from '../lib/marks'
 
-function getGradeActionLabel(status: StudentSubmission['grading_status']) {
+function getGradeActionLabel(status: SubmissionSummary['grading_status']) {
   if (status === 'grading') {
     return 'Grading...'
   }
@@ -44,6 +45,7 @@ export function AssignmentSubmissionsPage() {
   const jobs = useAIJobs()
   const confirmation = useConfirmation()
   const batchJob = jobs.find('grade_batch', assignmentId)
+  const [intakeOpen, setIntakeOpen] = useState(false)
   const [manualForm, setManualForm] = useState({
     student_name: '',
     student_identifier: '',
@@ -63,6 +65,8 @@ export function AssignmentSubmissionsPage() {
   const submissionsQuery = useQuery({
     queryKey: ['assignments', assignmentId, 'submissions'],
     queryFn: () => listSubmissions(assignmentId!),
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
     enabled: Boolean(assignmentId),
   })
 
@@ -116,7 +120,7 @@ export function AssignmentSubmissionsPage() {
   const importsQuery = useQuery({
     queryKey: ['assignments', assignmentId, 'imports'],
     queryFn: () => listSubmissionImports(assignmentId!),
-    enabled: Boolean(assignmentId),
+    enabled: Boolean(assignmentId) && intakeOpen,
   })
 
   const refreshAssignmentData = async () => {
@@ -168,10 +172,10 @@ export function AssignmentSubmissionsPage() {
 
   const gradeMutation = useMutation({
     mutationFn: ({ id, version }: { id: number; version?: string }) => gradeSubmission(id, version),
-    onSuccess: (submission) => {
-      jobs.track(submission)
+    onSuccess: (receipt) => {
+      jobs.track(receipt)
       setErrorMessage(null)
-      setStatusMessage(`Grading queued for ${submission.student_name}.`)
+      setStatusMessage(null)
     },
     onError: async (error) => {
       setStatusMessage(null)
@@ -186,9 +190,7 @@ export function AssignmentSubmissionsPage() {
     onSuccess: (result) => {
       jobs.track(result)
       setErrorMessage(null)
-      setStatusMessage(
-        `Queued ${result.children?.length ?? 0} students. Each complete result will appear independently.`,
-      )
+      setStatusMessage(null)
     },
     onError: async (error) => {
       setStatusMessage(null)
@@ -236,17 +238,21 @@ export function AssignmentSubmissionsPage() {
   const submissions = useMemo(() => submissionsQuery.data ?? [], [submissionsQuery.data])
   const stats = useMemo(() => {
     return {
+      reviewed: submissions.filter((row) => ['reviewed', 'finalized'].includes(row.grading_status))
+        .length,
+      finalized: submissions.filter((row) => row.grading_status === 'finalized').length,
+      eligible: submissions.filter(
+        (row) => ['pending', 'failed'].includes(row.grading_status) && !row.has_grades,
+      ).length,
       graded: submissions.filter((submission) =>
         ['graded', 'reviewed', 'finalized'].includes(submission.grading_status),
       ).length,
       failed: submissions.filter((submission) => submission.grading_status === 'failed').length,
-      pending: submissions.filter((submission) =>
-        ['pending', 'grading'].includes(submission.grading_status),
-      ).length,
+      pending: submissions.filter((row) => row.grading_status === 'pending').length,
     }
   }, [submissions])
 
-  const confirmRegrade = async (student?: StudentSubmission) => {
+  const confirmRegrade = async (student?: SubmissionSummary) => {
     try {
       const preview = await gradePreview(
         student
@@ -257,7 +263,7 @@ export function AssignmentSubmissionsPage() {
         ? student.student_name
         : 'the class, excluding students whose grades are finalized'
       const confirmed = await confirmation.ask(
-        `Regrade ${scope}? This will replace marks and feedback for ${preview.grade_count} saved ${preview.grade_count === 1 ? "answer" : "answers"}. Teacher edits will be replaced on ${preview.teacher_count} of them. Each student's grades change only after grading succeeds.`,
+        `Regrade ${scope}? This will replace marks and feedback for ${preview.grade_count} saved ${preview.grade_count === 1 ? 'answer' : 'answers'}. Teacher edits will be replaced on ${preview.teacher_count} of them. Each student's grades change only after grading succeeds.`,
       )
       if (confirmed) {
         if (student) gradeMutation.mutate({ id: student.id, version: preview.version })
@@ -297,84 +303,96 @@ export function AssignmentSubmissionsPage() {
         confirmLabel="Regrade"
         cancelLabel="Keep current grades"
       />
-      <div className="space-y-8">
-        <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-          <div className="rounded-[2rem] border border-slate-200 p-6">
-            <p className="text-sm font-semibold tracking-[0.18em] text-slate-400 uppercase">
-              Submissions intake
-            </p>
-            <h1 className="mt-3 section-title">{assignment.title}</h1>
-            <p className="mt-3 text-sm leading-6 text-slate-600">
-              Add a single student response manually, upload a PDF/TXT submission, or import a
-              simple CSV. Once responses are in, trigger grading per student or across the full
-              roster.
-            </p>
-
-            <div className="mt-5 flex flex-wrap gap-3 text-xs font-semibold">
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
-                {assignment.question_count} questions ready
-              </span>
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
-                {submissions.length} submissions loaded
-              </span>
-              <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
-                {stats.graded} graded
-              </span>
+      <div className="min-w-0 space-y-5">
+        <header className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+          <div className="flex flex-wrap items-start justify-between gap-5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-600">{assignment.title}</p>
+              <h1 className="mt-2 section-title">Submissions</h1>
             </div>
-          </div>
-
-          <div className="rounded-[2rem] bg-slate-950 px-6 py-7 text-white">
-            <p className="text-sm font-semibold tracking-[0.18em] text-fuchsia-200/65 uppercase">
-              Batch action
-            </p>
-            <h2 className="mt-3 font-['Space_Grotesk'] text-3xl font-bold">
-              Grade submitted responses
-            </h2>
-            <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-              Prepare reference answers and rubric criteria for every question before grading.
-              Review the results and retry any submissions that need attention.
-            </p>
-            <p className="mt-4 text-sm leading-6 text-amber-100">
-              On the first grade, Graider sends the complete student PDF, including names and page
-              images, to OpenAI once to match work to questions. Images can increase token usage.
-            </p>
-            <AIButton
-              job={batchJob}
-              busy={gradeAllMutation.isPending}
-              disabled={
-                drafts.isSaving ||
-                createMutation.isPending ||
-                importMutation.isPending ||
-                !gradingReady ||
-                submissions.length === 0 ||
-                gradeAllMutation.isPending ||
-                gradeMutation.isPending ||
-                jobs.hasOperation('grade_submission', assignmentId)
-              }
-              onClick={() => gradeAllMutation.mutate(undefined)}
-              className="mt-6"
-            >
-              {gradeAllMutation.isPending ? 'Grading class...' : 'Grade ungraded submissions'}
-            </AIButton>
-            {submissions.some((row) => row.has_grades && row.grading_status !== 'finalized') && (
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                className="ml-3 font-semibold text-fuchsia-900 disabled:opacity-50"
+                aria-expanded={intakeOpen}
+                aria-controls="submission-intake"
+                className="workflow-button"
+                onClick={() => setIntakeOpen(!intakeOpen)}
+              >
+                {intakeOpen ? 'Hide submission forms' : 'Add submissions'}
+              </button>
+              <AIButton
+                job={batchJob}
+                busy={gradeAllMutation.isPending}
                 disabled={
-                  !gradingReady ||
                   drafts.isSaving ||
-                  gradeMutation.isPending ||
+                  createMutation.isPending ||
+                  importMutation.isPending ||
+                  !gradingReady ||
+                  stats.eligible === 0 ||
                   gradeAllMutation.isPending ||
-                  jobs.hasOperation('grade_batch', assignmentId) ||
+                  gradeMutation.isPending ||
                   jobs.hasOperation('grade_submission', assignmentId)
                 }
-                onClick={() => void confirmRegrade()}
+                onClick={() => gradeAllMutation.mutate(undefined)}
+                className="shrink-0"
               >
-                Regrade class
-              </button>
-            )}
+                {gradeAllMutation.isPending ? 'Grading class...' : 'Grade all'}
+              </AIButton>
+              {submissions.some((row) => row.has_grades && row.grading_status !== 'finalized') && (
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-fuchsia-900 disabled:opacity-50"
+                  disabled={
+                    !gradingReady ||
+                    drafts.isSaving ||
+                    gradeMutation.isPending ||
+                    gradeAllMutation.isPending ||
+                    jobs.hasOperation('grade_batch', assignmentId) ||
+                    jobs.hasOperation('grade_submission', assignmentId)
+                  }
+                  onClick={() => void confirmRegrade()}
+                >
+                  Regrade class
+                </button>
+              )}
+
+              <a className="workflow-button" href={`/api/assignments/${assignment.id}/export.csv`}>
+                Export CSV
+              </a>
+            </div>
           </div>
-        </section>
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-200 pt-4 text-sm tabular-nums text-slate-700">
+            <span>
+              <strong>{submissions.length}</strong> students
+            </span>
+            <span>
+              <strong>{stats.graded}</strong> graded
+            </span>
+            <span>
+              <strong>{stats.reviewed}</strong> reviewed or finalized
+            </span>
+            <span>
+              <strong>{stats.finalized}</strong> finalized
+            </span>
+            <span>
+              <strong>{stats.pending}</strong> pending
+            </span>
+            <span>
+              <strong>{stats.failed}</strong> failed
+            </span>
+          </div>
+          <p className="mt-3 text-sm text-slate-600">
+            Grade all includes {stats.eligible} eligible ungraded{' '}
+            {stats.eligible === 1 ? 'submission' : 'submissions'} across the assignment, regardless
+            of filters. The CSV includes every student’s status, total, marks and feedback.
+          </p>
+          <p className="mt-2 text-sm text-slate-600">
+            On first grading, Graider sends all PDF pages to OpenAI, including names and images, to
+            match work to questions. Images can increase token usage. Regrading uses saved answers,
+            including teacher edits.
+          </p>
+        </header>
+        <AIJobNotice job={batchJob} />
 
         {!gradingReady ? (
           <section
@@ -438,229 +456,220 @@ export function AssignmentSubmissionsPage() {
         ) : null}
 
         {statusMessage ? (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          <div
+            role="status"
+            className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+          >
             {statusMessage}
           </div>
         ) : null}
 
-        <section className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
-          <form
-            className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm"
-            onSubmit={(event) => {
-              event.preventDefault()
-              createMutation.mutate(manualForm)
-            }}
-          >
-            <fieldset
-              disabled={drafts.isSaving || createMutation.isPending || importMutation.isPending}
-              className="contents"
+        <div id="submission-intake" hidden={!intakeOpen} aria-label="Add submissions">
+          <section className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
+            <form
+              className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm"
+              onSubmit={(event) => {
+                event.preventDefault()
+                createMutation.mutate(manualForm)
+              }}
             >
-              <h2 className="font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-                Add one submission
-              </h2>
-              <div className="mt-5 grid gap-4 md:grid-cols-2">
-                <label className="block">
+              <fieldset
+                disabled={drafts.isSaving || createMutation.isPending || importMutation.isPending}
+                className="contents"
+              >
+                <h2 className="font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
+                  Add one submission
+                </h2>
+                <div className="mt-5 grid gap-4 md:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-2 block text-sm font-medium text-slate-700">
+                      Student name
+                    </span>
+                    <input
+                      required
+                      value={manualForm.student_name}
+                      onChange={(event) =>
+                        setManualForm((current) => ({
+                          ...current,
+                          student_name: event.target.value,
+                        }))
+                      }
+                      className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
+                      placeholder="Saumya Jain"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-2 block text-sm font-medium text-slate-700">
+                      Student identifier
+                    </span>
+                    <input
+                      value={manualForm.student_identifier}
+                      onChange={(event) =>
+                        setManualForm((current) => ({
+                          ...current,
+                          student_identifier: event.target.value,
+                        }))
+                      }
+                      className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
+                      placeholder="1001"
+                    />
+                  </label>
+                </div>
+
+                <label className="mt-4 block">
                   <span className="mb-2 block text-sm font-medium text-slate-700">
-                    Student name
+                    Submission file
                   </span>
-                  <input
-                    required
-                    value={manualForm.student_name}
-                    onChange={(event) =>
-                      setManualForm((current) => ({ ...current, student_name: event.target.value }))
+                  <DocumentUpload
+                    kind="submission"
+                    onSelect={(file) =>
+                      setManualForm((current) => ({
+                        ...current,
+                        response_file: file,
+                      }))
                     }
-                    className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                    placeholder="Saumya Jain"
+                    className="block w-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500"
                   />
                 </label>
-                <label className="block">
+
+                {manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
+                  manualForm.raw_response_text.trim() && (
+                    <p role="alert" className="mt-3 text-sm text-amber-900">
+                      Choose one source. Remove the PDF to use pasted text, or clear the pasted text
+                      to use the PDF.
+                    </p>
+                  )}
+                {manualForm.response_file ? (
+                  <div className="mt-4 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+                    Selected file: {manualForm.response_file.name}
+                  </div>
+                ) : null}
+
+                <label className="mt-4 block">
                   <span className="mb-2 block text-sm font-medium text-slate-700">
-                    Student identifier
+                    Raw response text
                   </span>
-                  <input
-                    value={manualForm.student_identifier}
+                  <textarea
+                    rows={9}
+                    value={manualForm.raw_response_text}
                     onChange={(event) =>
                       setManualForm((current) => ({
                         ...current,
-                        student_identifier: event.target.value,
+                        raw_response_text: event.target.value,
                       }))
                     }
                     className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                    placeholder="1001"
+                    placeholder="Paste the student's response, or leave blank when uploading a PDF."
                   />
                 </label>
-              </div>
 
-              <label className="mt-4 block">
-                <span className="mb-2 block text-sm font-medium text-slate-700">
-                  Submission file
-                </span>
-                <DocumentUpload
-                  kind="submission"
-                  onSelect={(file) =>
-                    setManualForm((current) => ({
-                      ...current,
-                      response_file: file,
-                    }))
+                <button
+                  type="submit"
+                  disabled={
+                    drafts.isSaving ||
+                    createMutation.isPending ||
+                    !manualForm.student_name.trim() ||
+                    Boolean(
+                      manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
+                      manualForm.raw_response_text.trim(),
+                    ) ||
+                    (!manualForm.raw_response_text.trim() && !manualForm.response_file)
                   }
-                  className="block w-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500"
-                />
-              </label>
+                  className="mt-5 rounded-full bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {createMutation.isPending ? 'Adding...' : 'Add submission'}
+                </button>
+              </fieldset>
+            </form>
 
-              {manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
-                manualForm.raw_response_text.trim() && (
-                  <p role="alert" className="mt-3 text-sm text-amber-900">
-                    Choose one source. Remove the PDF to use pasted text, or clear the pasted text
-                    to use the PDF.
-                  </p>
-                )}
-              {manualForm.response_file ? (
-                <div className="mt-4 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
-                  Selected file: {manualForm.response_file.name}
-                </div>
-              ) : null}
-
-              <label className="mt-4 block">
-                <span className="mb-2 block text-sm font-medium text-slate-700">
-                  Raw response text
-                </span>
-                <textarea
-                  rows={9}
-                  value={manualForm.raw_response_text}
-                  onChange={(event) =>
-                    setManualForm((current) => ({
-                      ...current,
-                      raw_response_text: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                  placeholder="Paste the student's response, or leave blank when uploading a PDF."
-                />
-              </label>
-
-              <button
-                type="submit"
-                disabled={
-                  drafts.isSaving ||
-                  createMutation.isPending ||
-                  !manualForm.student_name.trim() ||
-                  Boolean(
-                    manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
-                    manualForm.raw_response_text.trim(),
-                  ) ||
-                  (!manualForm.raw_response_text.trim() && !manualForm.response_file)
+            <form
+              className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-6"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (!csvFile) {
+                  setStatusMessage(null)
+                  setErrorMessage('Choose a CSV file first.')
+                  return
                 }
-                className="mt-5 rounded-full bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {createMutation.isPending ? 'Adding...' : 'Add submission'}
-              </button>
-            </fieldset>
-          </form>
-
-          <form
-            className="rounded-[1.75rem] border border-slate-200 bg-slate-50 p-6"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (!csvFile) {
-                setStatusMessage(null)
-                setErrorMessage('Choose a CSV file first.')
-                return
-              }
-              importMutation.mutate(csvFile)
-            }}
-          >
-            <fieldset
-              disabled={drafts.isSaving || createMutation.isPending || importMutation.isPending}
-              className="contents"
+                importMutation.mutate(csvFile)
+              }}
             >
-              <h2 className="font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-                Import CSV
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-slate-600">
-                Use columns <code>student_name</code> and either <code>response_text</code> or{' '}
-                <code>raw_response_text</code>. <code>student_identifier</code> or{' '}
-                <code>student_id</code> is optional.
-              </p>
-
-              <label className="mt-5 block">
-                <span className="mb-2 block text-sm font-medium text-slate-700">CSV file</span>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)}
-                  className="block w-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500"
-                />
-              </label>
-
-              {csvFile ? (
-                <div className="mt-4 rounded-2xl bg-white px-4 py-3 text-sm text-slate-600">
-                  Selected: {csvFile.name}
-                </div>
-              ) : null}
-
-              <button
-                type="submit"
-                disabled={!csvFile || importMutation.isPending}
-                className="mt-5 rounded-full border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-950 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+              <fieldset
+                disabled={drafts.isSaving || createMutation.isPending || importMutation.isPending}
+                className="contents"
               >
-                {importMutation.isPending ? 'Importing...' : 'Import submissions'}
-              </button>
-              {importsQuery.isError ? (
-                <div className="mt-5">
-                  <QueryError
-                    error={importsQuery.error}
-                    onRetry={() => {
-                      void importsQuery.refetch()
-                    }}
+                <h2 className="font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
+                  Import CSV
+                </h2>
+                <p className="mt-3 text-sm leading-6 text-slate-600">
+                  Use columns <code>student_name</code> and either <code>response_text</code> or{' '}
+                  <code>raw_response_text</code>. <code>student_identifier</code> or{' '}
+                  <code>student_id</code> is optional.
+                </p>
+
+                <label className="mt-5 block">
+                  <span className="mb-2 block text-sm font-medium text-slate-700">CSV file</span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)}
+                    className="block w-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500"
                   />
-                </div>
-              ) : null}
+                </label>
+
+                {csvFile ? (
+                  <div className="mt-4 rounded-2xl bg-white px-4 py-3 text-sm text-slate-600">
+                    Selected: {csvFile.name}
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  disabled={!csvFile || importMutation.isPending}
+                  className="mt-5 rounded-full border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-950 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {importMutation.isPending ? 'Importing...' : 'Import submissions'}
+                </button>
+                {importsQuery.isError ? (
+                  <div className="mt-5">
+                    <QueryError
+                      error={importsQuery.error}
+                      onRetry={() => {
+                        void importsQuery.refetch()
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {importsQuery.isLoading && <p role="status" className="mt-3 text-sm">Loading import history…</p>}
               {(importsQuery.data?.length ?? 0) > 0 ? (
-                <div className="mt-6 border-t border-slate-200 pt-4">
-                  <h3 className="text-sm font-semibold text-slate-800">Previous imports</h3>
-                  <ul className="mt-2 space-y-2 text-sm">
-                    {importsQuery.data?.map((item) => (
-                      <li key={item.id}>
-                        <a href={item.source_file_url} className="text-fuchsia-700 underline">
-                          {item.original_filename}
-                        </a>{' '}
-                        <span className="text-slate-500">({item.row_count} rows)</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </fieldset>
-          </form>
-        </section>
-
-        <section className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold tracking-[0.18em] text-slate-400 uppercase">
-                Roster
-              </p>
-              <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-                Submission queue
-              </h2>
-            </div>
-            <div className="flex flex-wrap gap-2 text-xs font-semibold">
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
-                {stats.pending} pending
-              </span>
-              <span className="rounded-full bg-rose-50 px-3 py-1 text-rose-700">
-                {stats.failed} failed
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-5">
-            <p className="mb-3 text-sm text-slate-600">
-              First-time PDF grading sends all pages to OpenAI for extraction. Scoring and regrading
-              use only saved answers, including teacher edits.
-            </p>
+                  <div className="mt-6 border-t border-slate-200 pt-4">
+                    <h3 className="text-sm font-semibold text-slate-800">Previous imports</h3>
+                    <ul className="mt-2 space-y-2 text-sm">
+                      {importsQuery.data?.map((item) => (
+                        <li key={item.id}>
+                          <a href={item.source_file_url} className="text-fuchsia-700 underline">
+                            {item.original_filename}
+                          </a>{' '}
+                          <span className="text-slate-500">({item.row_count} rows)</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </fieldset>
+            </form>
+          </section>
+        </div>
+        <section
+          aria-label="Student submissions"
+          className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm md:p-6"
+        >
+          <div>
             <SubmissionTable
+              key={assignment.id}
               submissions={submissions}
+              intakeOpen={intakeOpen}
+              onRestoreIntake={setIntakeOpen}
               assignmentId={assignment.id}
               gradeAction={(submission) => {
                 const busy =
@@ -669,6 +678,7 @@ export function AssignmentSubmissionsPage() {
                 return (
                   <AIButton
                     job={jobs.forSubmission(submission.id)}
+                    aria-label={`${submission.has_grades ? 'Regrade' : 'Grade'} ${submission.student_name} with AI`}
                     busy={busy}
                     disabled={
                       drafts.isSaving ||
@@ -705,18 +715,6 @@ export function AssignmentSubmissionsPage() {
 
         <div className="flex flex-wrap gap-3">
           <WorkflowBack to={`/assignments/${assignment.id}/rubric`}>Back to rubric</WorkflowBack>
-          <WorkflowContinue
-            to={`/assignments/${assignment.id}/review`}
-            disabled={
-              drafts.isSaving ||
-              createMutation.isPending ||
-              importMutation.isPending ||
-              gradeMutation.isPending ||
-              gradeAllMutation.isPending
-            }
-          >
-            review
-          </WorkflowContinue>
         </div>
       </div>
     </WorkflowDraftProvider>

@@ -90,7 +90,7 @@ def frozen_assignment(snapshot, owner):
     return assignment
 
 
-def grade_fingerprints(question, configuration, prompt_version):
+def grade_fingerprints(question, configuration, prompt_version, *, parts=None):
     reference = getattr(question, "reference_answer", None)
     inputs = {
         "Question": [
@@ -99,12 +99,12 @@ def grade_fingerprints(question, configuration, prompt_version):
             question.text,
             str(question.max_marks),
         ],
-        "Shared context": generation.build_shared_context(question),
+        "Shared context": generation.build_shared_context(question, parts=parts),
         "Reference answer": reference.answer_text if reference else "",
         # Moving a row changes presentation, not what earns marks.
         "Rubric": [
             [row.id, row.title, row.description, str(row.max_points)]
-            for row in question.rubric_criteria.order_by("id")
+            for row in sorted(question.rubric_criteria.all(), key=lambda item: item.id)
         ],
         "Grading instructions": question.assignment.description,
     }

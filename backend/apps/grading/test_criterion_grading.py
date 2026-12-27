@@ -224,6 +224,127 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(saved["criterion_results"][0]["feedback"], "")
         self.assertEqual(grade.call_count, 2)
 
+    def test_list_only_returns_teacher_owned_summaries_while_review_keeps_original_work(self):
+        secret = "DISTINCTIVE private student response 49601"
+        self.submission.raw_response_text = secret
+        self.submission.response_file = "submissions/secret-student-file.txt"
+        self.submission.ingestion_notes = secret
+        self.submission.last_error = secret
+        self.submission.save()
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text=secret
+        )
+        url = reverse("submission-list", args=[self.assignment.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        row = response.json()[0]
+        self.assertEqual(
+            set(row),
+            {
+                "id",
+                "student_name",
+                "student_identifier",
+                "upload_source",
+                "grading_status",
+                "created_at",
+                "finalized_at",
+                "has_grades",
+                "total_score",
+                "extraction_count",
+                "grading_count",
+                "stale_count",
+            },
+        )
+        self.assertNotIn(secret, response.content.decode())
+        self.assertNotIn("secret-student-file", response.content.decode())
+        self.assertFalse(row["has_grades"])
+        self.assertIsNone(row["total_score"])
+        self.assertEqual(row["extraction_count"], 0)
+        detail = reverse("submission-detail", args=[self.submission.id])
+        self.assertEqual(self.client.get(detail).data["raw_response_text"], secret)
+        review = self.client.get(self.url).data
+        self.assertEqual(review["submission"]["raw_response_text"], secret)
+        self.assertIn("response-file", review["submission"]["response_file_url"])
+        self.assertEqual(review["answer_parts"][0]["answer_text"], secret)
+        self.client.force_authenticate(
+            User.objects.create_user(email="second@example.com", password="test-only")
+        )
+        for path in [url, detail, self.url]:
+            self.assertEqual(self.client.get(path).status_code, 404)
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_independent_counts_and_current_inputs_use_constant_query_count(self, grade):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        grade.return_value = self.grade()
+        grade.return_value.needs_review = True
+        url = reverse("submission-list", args=[self.assignment.pk])
+        with self.mapping():
+            self.ai_outputs["answer_mapping"]["answers"][0].update(
+                extraction_status="partial", extraction_reason="Cannot read the last line"
+            )
+            self.run_submission_job(self.submission)
+        with CaptureQueriesContext(connection) as queries:
+            first = self.client.get(url)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data[0]["stale_count"], 0)
+        self.assertEqual(first.data[0]["extraction_count"], 1)
+        self.assertEqual(first.data[0]["grading_count"], 1)
+        self.assertTrue(first.data[0]["has_grades"])
+        self.assertFalse(
+            any("raw_response_text" in q["sql"] or "criterion_results" in q["sql"] for q in queries)
+        )
+        self.criteria[0].description = "Revised grading instructions"
+        self.criteria[0].save()
+        self.submission.removed_questions = {"909": "Removed"}
+        self.submission.grading_status = "finalized"
+        self.submission.save()
+        other = StudentSubmission.objects.create(
+            assignment=self.assignment, student_name="Bea", raw_response_text="PRIVATE"
+        )
+        second = QuestionPart.objects.create(
+            assignment=self.assignment, part_key="Q2", text="Extra", max_marks=2
+        )
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=second, extraction_status="blank"
+        )
+        GradingResult.objects.create(
+            submission=self.submission, question_part=second, max_score=2, score=0
+        )
+        GradingResult.objects.create(submission=other, question_part=second, max_score=2, score=0)
+        with CaptureQueriesContext(connection) as many:
+            response = self.client.get(url)
+        self.assertEqual(len(queries), len(many))
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = {item["id"]: item for item in response.data}
+        row = rows[self.submission.id]
+        self.assertEqual(
+            [row["extraction_count"], row["grading_count"], row["stale_count"]], [1, 1, 2]
+        )
+        self.assertEqual(row["grading_status"], "finalized")
+        self.assertEqual(rows[other.id]["stale_count"], 0)
+        self.assertEqual(rows[other.id]["extraction_count"], 0)
+        changed = self.client.patch(
+            self.url, {**self.review_payload(), "needs_review": False}, format="json"
+        )
+        self.assertEqual(changed.status_code, 200, changed.data)
+        updated = next(row for row in self.client.get(url).data if row["id"] == self.submission.pk)
+        self.assertEqual(updated["grading_count"], 0)
+        self.assertEqual(updated["extraction_count"], 1)
+        self.assertEqual(updated["stale_count"], 2)
+
+        # Changing a live reference invalidates the saved grade even when there
+        # are no recorded changes on the grade itself.
+        self.question.reference_answer.answer_text = "Use the updated reference."
+        self.question.reference_answer.save()
+        review = self.client.get(self.url).data["grading_results"][0]
+        self.assertIn("Reference answer changed", review["stale_reasons"])
+        latest = next(
+            item for item in self.client.get(url).data if item["id"] == self.submission.pk
+        )
+        self.assertEqual(latest["stale_count"], 2)
+
     def test_batch_initial_grading_skips_incomplete_teacher_marks(self):
         response = self.client.patch(self.url, self.review_payload((None, "0")), format="json")
         self.assertEqual(response.status_code, 200, response.data)

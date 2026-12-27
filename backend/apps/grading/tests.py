@@ -371,6 +371,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             reverse("assignment-grade-all", args=[self.assignment.id]), {}, format="json"
         )
         self.assertEqual(response.status_code, 400)
+        self.assertIn("The limit is 1.", str(response.data))
         self.assertFalse(AIJob.objects.exists())
         self.ai_provider.assert_not_called()
 

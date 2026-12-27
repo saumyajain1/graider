@@ -57,6 +57,7 @@ from .serializers import (
     SubmissionGradingSerializer,
     SubmissionImportSerializer,
     SubmissionQuestionReviewSerializer,
+    SubmissionSummarySerializer,
     TargetQuestionSerializer,
     build_reference_answer_item,
     build_rubric_question_item,
@@ -67,6 +68,7 @@ from .services.submission_io import (
     build_assignment_results_csv_response,
     parse_submissions_csv,
 )
+from .services.submission_summary import submission_summaries
 from .services.submission_workflow import (
     SubmissionGradingInProgressError,
     SubmissionNotReadyError,
@@ -351,7 +353,7 @@ class RubricCriterionDetailView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response=StudentSubmissionSerializer(many=True)),
+    get=api_schema(response=SubmissionSummarySerializer(many=True)),
     post=api_schema(
         request=SubmissionCreateSerializer, response=StudentSubmissionSerializer, code=201
     ),
@@ -361,9 +363,7 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
-        serializer = StudentSubmissionSerializer(
-            assignment.submissions.prefetch_related("grading_results"), many=True
-        )
+        serializer = SubmissionSummarySerializer(submission_summaries(assignment), many=True)
         return Response(serializer.data)
 
     def post(self, request, assignment_id):

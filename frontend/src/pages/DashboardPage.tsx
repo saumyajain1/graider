@@ -171,6 +171,14 @@ export function DashboardPage() {
                   >
                     Open assignment overview
                   </Link>
+                  {!assignment.approval_pending && (
+                    <Link
+                      to={`/assignments/${assignment.id}/submissions`}
+                      className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:border-fuchsia-700"
+                    >
+                      Submissions
+                    </Link>
+                  )}
                   <button
                     type="button"
                     disabled={deleteMutation.isPending}

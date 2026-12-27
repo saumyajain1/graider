@@ -6,7 +6,6 @@ import { AssignmentCreatePage } from '../pages/AssignmentCreatePage'
 import { AssignmentOverviewPage } from '../pages/AssignmentOverviewPage'
 import { AssignmentQuestionsPage } from '../pages/AssignmentQuestionsPage'
 import { AssignmentReferenceAnswersPage } from '../pages/AssignmentReferenceAnswersPage'
-import { AssignmentReviewPage } from '../pages/AssignmentReviewPage'
 import { AssignmentRubricPage } from '../pages/AssignmentRubricPage'
 import { AssignmentSubmissionsPage } from '../pages/AssignmentSubmissionsPage'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -50,7 +49,10 @@ export const router = createBrowserRouter([
           },
           { path: 'assignments/:assignmentId/rubric', element: <AssignmentRubricPage /> },
           { path: 'assignments/:assignmentId/submissions', element: <AssignmentSubmissionsPage /> },
-          { path: 'assignments/:assignmentId/review', element: <AssignmentReviewPage /> },
+          {
+            path: 'assignments/:assignmentId/review',
+            element: <Navigate to="../submissions" relative="path" replace />,
+          },
           {
             path: 'assignments/:assignmentId/review/:submissionId',
             element: <SubmissionReviewPage />,

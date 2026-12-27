@@ -46,8 +46,9 @@ def format_question_label(question_part: QuestionPart):
     return question_part.source_label or question_part.part_key
 
 
-def build_shared_context(question_part: QuestionPart):
-    assignment = question_part.assignment
+def build_shared_context(question_part: QuestionPart, *, parts=None):
+    if parts is None:
+        parts = question_part.assignment.question_parts
     group_key = question_part.parent_key or parent_label_from_source_label(
         question_part.source_label
     )
@@ -65,7 +66,7 @@ def build_shared_context(question_part: QuestionPart):
 
     if group_key:
         explicit_contexts = (
-            assignment.question_parts.filter(
+            parts.filter(
                 part_type=QuestionPart.PartType.CONTEXT,
                 parent_key=group_key,
             )
@@ -81,7 +82,7 @@ def build_shared_context(question_part: QuestionPart):
         for match in SPECIFIC_LABEL_REFERENCE_RE.finditer(question_text)
     }
 
-    sibling_questions = assignment.question_parts.filter(
+    sibling_questions = parts.filter(
         part_type=QuestionPart.PartType.QUESTION,
     ).exclude(id=question_part.id)
     if group_key:
@@ -95,7 +96,7 @@ def build_shared_context(question_part: QuestionPart):
 
     if SHARED_REFERENCE_RE.search(question_text) and group_key:
         previous_sibling = (
-            assignment.question_parts.filter(
+            parts.filter(
                 part_type=QuestionPart.PartType.QUESTION,
                 parent_key=group_key,
                 display_order__lt=question_part.display_order,
@@ -105,7 +106,7 @@ def build_shared_context(question_part: QuestionPart):
             .first()
         )
         first_sibling = (
-            assignment.question_parts.filter(
+            parts.filter(
                 part_type=QuestionPart.PartType.QUESTION,
                 parent_key=group_key,
             )

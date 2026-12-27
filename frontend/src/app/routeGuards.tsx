@@ -1,5 +1,7 @@
+import { useRef } from 'react'
+import type { SubmissionListView } from '../lib/submissionList'
 import { useQuery } from '@tanstack/react-query'
-import { Navigate, Outlet, useParams } from 'react-router-dom'
+import { Navigate, Outlet, useOutletContext, useParams } from 'react-router-dom'
 import { getAssignment } from '../api/assignments'
 
 import { ApiError } from '../api/client'
@@ -12,6 +14,7 @@ import { LoginPage } from '../pages/LoginPage'
 import { AIJobsProvider } from '../components/AIJobsProvider'
 
 export function ReviewedQuestions() {
+  const views = useOutletContext<Map<string, SubmissionListView>>()
   const { assignmentId } = useParams()
   const assignment = useQuery({
     queryKey: ['assignments', assignmentId],
@@ -24,10 +27,12 @@ export function ReviewedQuestions() {
     return <QueryError error={assignment.error} onRetry={() => void assignment.refetch()} />
   if (assignment.data.approval_pending)
     return <Navigate to={`/assignments/${assignmentId}/questions`} replace />
-  return <Outlet />
+  return <Outlet context={views} />
 }
 
 export function ProtectedLayout() {
+  // Keep searches in memory for this signed-in workspace, outside URLs and storage.
+  const listViews = useRef(new Map<string, SubmissionListView>())
   const drafts = useDraftSaves()
   const { error, isLoading, user, refetch } = useCurrentUser()
 
@@ -65,7 +70,7 @@ export function ProtectedLayout() {
       <AIJobsProvider key={user.id} userId={user.id}>
         <UnsavedChangesGuard>
           <AppShell>
-            <Outlet />
+            <Outlet context={listViews.current} />
           </AppShell>
         </UnsavedChangesGuard>
       </AIJobsProvider>
