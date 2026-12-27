@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.assignments.models import QuestionPart
+from apps.assignments.serializers import validate_math
 from apps.uploads import file_api_url
 
 from .models import (
@@ -16,7 +17,16 @@ from .models import (
 from .services.submission_workflow import criterion_snapshots
 
 
+def require_content(value):
+    if not value.strip():
+        raise serializers.ValidationError("Enter readable text.")
+
+
 class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
+    answer_text = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
+
     class Meta:
         model = ReferenceAnswer
         fields = ("id", "answer_text", "source")
@@ -24,6 +34,10 @@ class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
 
 
 class RubricCriterionWriteSerializer(serializers.ModelSerializer):
+    description = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
+
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"))
 
     def validate(self, attrs):
@@ -102,7 +116,9 @@ class RubricQuestionSerializer(serializers.Serializer):
 
 class ReferenceAnswerCreateSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
-    answer_text = serializers.CharField()
+    answer_text = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
 
     def validate_question_part_id(self, value):
         assignment = self.context["assignment"]
@@ -116,7 +132,9 @@ class ReferenceAnswerCreateSerializer(serializers.Serializer):
 class RubricCriterionCreateSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
     title = serializers.CharField(max_length=255)
-    description = serializers.CharField()
+    description = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"))
 
     def validate(self, attrs):
@@ -245,12 +263,16 @@ class SubmissionImportSerializer(serializers.ModelSerializer):
 class SubmissionCreateSerializer(serializers.Serializer):
     student_name = serializers.CharField(max_length=255)
     student_identifier = serializers.CharField(max_length=255, allow_blank=True, required=False)
-    raw_response_text = serializers.CharField(allow_blank=True, required=False)
+    raw_response_text = serializers.CharField(
+        allow_blank=True, required=False, trim_whitespace=False
+    )
     response_file = serializers.FileField(required=False, allow_null=True)
 
 
 class MappedAnswerEditSerializer(serializers.Serializer):
-    answer_text = serializers.CharField(allow_blank=True, trim_whitespace=False)
+    answer_text = serializers.CharField(
+        allow_blank=True, trim_whitespace=False, validators=[validate_math]
+    )
     updated_at = serializers.DateTimeField()
 
 
@@ -346,7 +368,9 @@ class GradingResultSerializer(serializers.ModelSerializer):
 class CriterionReviewSerializer(serializers.Serializer):
     criterion_id = serializers.IntegerField()
     score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True, min_value=0)
-    feedback = serializers.CharField(allow_blank=True)
+    feedback = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math], allow_blank=True
+    )
 
 
 class GradingResultReviewSerializer(serializers.Serializer):
@@ -358,7 +382,9 @@ class GradingResultReviewSerializer(serializers.Serializer):
         required=False,
         min_value=0,
     )
-    feedback = serializers.CharField(allow_blank=True, required=False)
+    feedback = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math], allow_blank=True, required=False
+    )
     needs_review = serializers.BooleanField(required=False)
 
     def validate(self, attrs):

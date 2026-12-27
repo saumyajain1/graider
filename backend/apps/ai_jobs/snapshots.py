@@ -22,7 +22,7 @@ from apps.grading.services.submission_workflow import (
 from .models import AIJob
 
 SNAPSHOT_VERSION = 1
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 OUTPUT_SCHEMA_VERSION = 1
 
 

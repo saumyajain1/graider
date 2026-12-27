@@ -1,3 +1,4 @@
+import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -63,7 +64,7 @@ function ReferenceAnswerEditor({
             {item.display_label}
           </p>
           <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-            {item.question_text}
+            <MathText>{item.question_text}</MathText>
           </h2>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -76,11 +77,12 @@ function ReferenceAnswerEditor({
         </div>
       </div>
 
-      <textarea
+      <MathField
+        key={item.answer_text}
         aria-label={`Reference answer for ${item.display_label}`}
         rows={8}
         value={answerText}
-        onChange={(event) => setAnswerText(event.target.value)}
+        onChange={(source) => setAnswerText(source)}
         className="mt-5 w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
         placeholder="Write or generate the reference answer for this question."
       />

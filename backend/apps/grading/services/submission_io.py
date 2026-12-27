@@ -59,8 +59,8 @@ def parse_submissions_csv(assignment, uploaded_file):
         if not student_name:
             continue
 
-        raw_response_text = (row.get(response_field) or "").strip()
-        if not raw_response_text:
+        raw_response_text = row.get(response_field) or ""
+        if not raw_response_text.strip():
             raise CsvImportError(f"Row {row_number} is missing response text.")
         check_text_length(raw_response_text, settings.GRAIDER_MAX_RESPONSE_CHARS, "Response text")
         if len(student_name) > 255:

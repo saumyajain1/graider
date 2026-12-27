@@ -7,6 +7,7 @@ from apps.assignments.models import Assignment, QuestionPart
 
 from .openai_client import LLMGenerationError, OpenAIChatService
 from .schemas import (
+    MATH_INSTRUCTIONS,
     GeneratedQuestionSetSchema,
     GeneratedReferenceAnswerSchema,
     GeneratedRubricSchema,
@@ -62,7 +63,7 @@ def build_shared_context(question_part: QuestionPart, *, parts=None):
         if normalized in seen:
             return
         seen.add(normalized)
-        blocks.append(f"{title}:\n{normalized}")
+        blocks.append(f"{title}:\n{text}")
 
     if group_key:
         explicit_contexts = (
@@ -119,7 +120,7 @@ def build_shared_context(question_part: QuestionPart, *, parts=None):
         if first_sibling is not None:
             append_block(f"Shared group anchor {first_sibling.display_label}", first_sibling.text)
 
-    return "\n\n".join(blocks).strip()
+    return "\n\n".join(blocks)
 
 
 def generate_question_parts(assignment: Assignment, *, service=None, pdf_key=None):
@@ -147,7 +148,8 @@ def generate_question_parts(assignment: Assignment, *, service=None, pdf_key=Non
             including context. Use [unreadable] for unreadable fragments. Otherwise return null
             for uncertainty_reason. Never invent missing content or answer the questions.
             """
-        ).strip(),
+        ).strip()
+        + MATH_INSTRUCTIONS,
         user_prompt=f"Assignment title: {assignment.title}\nCourse: {assignment.course_name}\n\nSource:\n{source}",
     )
 
@@ -167,22 +169,21 @@ def generate_reference_answer(assignment: Assignment, question_part: QuestionPar
             Produce a reference answer that would help a teacher grade strong student work.
             Keep it structured, focused, and proportional to the available marks.
             """
-        ).strip(),
-        user_prompt=dedent(
-            f"""
-            Assignment title: {assignment.title}
-            Course: {assignment.course_name or "Not provided"}
-            Question label: {question_label}
-            Internal key: {question_part.part_key}
-            Question text:
-            {question_part.text}
-
-            Shared context for this question group:
-            {shared_context or "None"}
-
-            Max marks: {question_part.max_marks if question_part.max_marks is not None else "Not specified"}
-            """
-        ).strip(),
+        ).strip()
+        + MATH_INSTRUCTIONS,
+        user_prompt=(
+            f"Assignment title: {assignment.title}\n"
+            f"Course: {assignment.course_name or 'Not provided'}\n"
+            f"Question label: {question_label}\n"
+            f"Internal key: {question_part.part_key}\n"
+            "Question text:\n"
+            f"{question_part.text}\n"
+            "\n"
+            "Shared context for this question group:\n"
+            f"{shared_context or 'None'}\n"
+            "\n"
+            f"Max marks: {question_part.max_marks if question_part.max_marks is not None else 'Not specified'}"
+        ),
     )
 
 
@@ -204,23 +205,22 @@ def generate_rubric_criteria(
             Each criterion must have positive points with at most two decimal places.
             The sum of all criterion points must equal the question max marks exactly.
             """
-        ).strip(),
-        user_prompt=dedent(
-            f"""
-            Question label: {question_label}
-            Internal key: {question_part.part_key}
-            Question text:
-            {question_part.text}
-
-            Shared context for this question group:
-            {shared_context or "None"}
-
-            Max marks: {question_part.max_marks if question_part.max_marks is not None else "Not specified"}
-
-            Reference answer:
-            {reference_answer_text}
-            """
-        ).strip(),
+        ).strip()
+        + MATH_INSTRUCTIONS,
+        user_prompt=(
+            f"Question label: {question_label}\n"
+            f"Internal key: {question_part.part_key}\n"
+            "Question text:\n"
+            f"{question_part.text}\n"
+            "\n"
+            "Shared context for this question group:\n"
+            f"{shared_context or 'None'}\n"
+            "\n"
+            f"Max marks: {question_part.max_marks if question_part.max_marks is not None else 'Not specified'}\n"
+            "\n"
+            "Reference answer:\n"
+            f"{reference_answer_text}"
+        ),
     )
 
     validate_generated_rubric(question_part, parsed)

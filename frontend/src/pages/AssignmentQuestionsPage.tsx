@@ -1,3 +1,4 @@
+import { MathField } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -185,10 +186,11 @@ function QuestionEditor({
 
       <label className="mt-4 block">
         <span className="mb-2 block text-sm font-medium text-slate-700">Text</span>
-        <textarea
+        <MathField
+          key={question.text}
           rows={6}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(source) => setText(source)}
           className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
         />
       </label>
@@ -593,11 +595,9 @@ export function AssignmentQuestionsPage() {
               <span className="mb-2 block text-sm font-medium text-slate-700">
                 Question or context text
               </span>
-              <input
+              <MathField
                 value={newQuestion.text}
-                onChange={(event) =>
-                  setNewQuestion((current) => ({ ...current, text: event.target.value }))
-                }
+                onChange={(source) => setNewQuestion((current) => ({ ...current, text: source }))}
                 className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
                 aria-label="Question or context text"
                 placeholder="Write the question text or context block..."

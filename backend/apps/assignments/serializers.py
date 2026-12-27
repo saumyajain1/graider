@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.grading.services.schemas import math_warning
 from apps.uploads import (
     check_file_size,
     check_text_length,
@@ -215,7 +216,19 @@ class AssignmentSerializer(serializers.ModelSerializer):
         return submissions.count() if submissions is not None else 0
 
 
+def validate_math(value):
+    if warning := math_warning(value):
+        raise serializers.ValidationError(warning)
+
+
 class QuestionPartSerializer(serializers.ModelSerializer):
+    text = serializers.CharField(trim_whitespace=False, validators=[validate_math])
+
+    def validate_text(self, text):
+        if not text.strip():
+            raise serializers.ValidationError("Enter question or context text.")
+        return text
+
     max_marks = serializers.DecimalField(
         max_digits=6,
         decimal_places=2,

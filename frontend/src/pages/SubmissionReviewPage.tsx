@@ -1,3 +1,4 @@
+import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -86,11 +87,12 @@ function MappedAnswerEditor({
         <>
           <label className="block font-medium">
             Edit answer
-            <textarea
+            <MathField
+              open
               rows={6}
               value={value}
               disabled={busy}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(source) => setValue(source)}
               className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal"
             />
           </label>
@@ -119,7 +121,7 @@ function MappedAnswerEditor({
       ) : (
         <>
           <p className="whitespace-pre-wrap break-words">
-            {saved.trim() ? saved : 'No readable answer saved.'}
+            <MathText>{saved.trim() ? saved : 'No readable answer saved.'}</MathText>
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -297,7 +299,7 @@ function ReviewEditor({
             {question.display_label}
           </p>
           <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-            {question.question_text}
+            <MathText>{question.question_text}</MathText>
           </h2>
         </div>
         <p
@@ -352,7 +354,7 @@ function ReviewEditor({
             Reference answer
           </summary>
           <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-            {referenceAnswer || 'No reference answer has been added yet.'}
+            <MathText>{referenceAnswer || 'No reference answer has been added yet.'}</MathText>
           </p>
         </details>
       </div>
@@ -396,7 +398,9 @@ function ReviewEditor({
                 {criterion.title}{' '}
                 <span className="font-normal text-slate-500">· {criterion.max_points} marks</span>
               </h3>
-              <p className="mt-1 text-sm leading-6 text-slate-600">{criterion.description}</p>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                <MathText>{criterion.description}</MathText>
+              </p>
               <div className="mt-3 grid gap-4 md:grid-cols-[10rem_1fr]">
                 <label className="block text-sm font-medium text-slate-700">
                   Score for {criterion.title}
@@ -414,12 +418,11 @@ function ReviewEditor({
                 </label>
                 <label className="block text-sm font-medium text-slate-700">
                   Feedback for {criterion.title}
-                  <textarea
+                  <MathField
+                    key={saved}
                     rows={3}
                     value={row.feedback}
-                    onChange={(event) =>
-                      editRow(criterion.criterion_id, { feedback: event.target.value })
-                    }
+                    onChange={(source) => editRow(criterion.criterion_id, { feedback: source })}
                     className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
                   />
                 </label>
@@ -440,12 +443,11 @@ function ReviewEditor({
         </p>
         <label className="block text-sm font-medium text-slate-700">
           Overall feedback for {question.display_label}
-          <textarea
+          <MathField
+            key={saved}
             rows={3}
             value={draft.feedback}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, feedback: event.target.value }))
-            }
+            onChange={(source) => setDraft((current) => ({ ...current, feedback: source }))}
             className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
           />
         </label>
@@ -471,7 +473,9 @@ function ReviewEditor({
       {gradingResult?.reasoning_summary ? (
         <details className="mt-4 text-sm text-slate-600">
           <summary className="cursor-pointer font-medium">AI grading reasoning</summary>
-          <p className="mt-2 whitespace-pre-wrap">{gradingResult.reasoning_summary}</p>
+          <p className="mt-2 whitespace-pre-wrap">
+            <MathText>{gradingResult.reasoning_summary}</MathText>
+          </p>
         </details>
       ) : null}
       {error ? (

@@ -1,3 +1,4 @@
+import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -66,9 +67,10 @@ function RubricCriterionEditor({
           aria-label="Criterion title"
           placeholder="Criterion"
         />
-        <input
+        <MathField
+          key={criterion.description}
           value={description}
-          onChange={(event) => setDescription(event.target.value)}
+          onChange={(source) => setDescription(source)}
           className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
           aria-label="Criterion description"
           placeholder="What earns these points?"
@@ -168,7 +170,7 @@ function RubricQuestionSection({
             {group.display_label}
           </p>
           <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-            {group.question_text}
+            <MathText>{group.question_text}</MathText>
           </h2>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -221,12 +223,12 @@ function RubricQuestionSection({
             aria-label="Criterion title"
             placeholder="Criterion"
           />
-          <input
+          <MathField
             value={newCriterion.description}
-            onChange={(event) =>
+            onChange={(source) =>
               setNewCriterion((current) => ({
                 ...current,
-                description: event.target.value,
+                description: source,
               }))
             }
             className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"

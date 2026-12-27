@@ -510,6 +510,24 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         grade.assert_not_called()
 
     @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_mapping_preserves_student_errors_through_grading(self, grade):
+        source = "teh sum is 2 + 2 = 5\n-0.25 kg = 25 g"
+        self.submission.raw_response_text = source
+        self.submission.save()
+        grade.return_value = self.grade()
+        with self.mapping():
+            self.run_submission_job(self.submission)
+        prompt = self.ai_provider.call_args.kwargs["system_prompt"]
+        self.assertIn("Preserve every student error exactly as written", prompt)
+        self.assertIn("spelling, grammar", prompt)
+        self.assertIn("Do not solve, correct or summarize", prompt)
+        self.assertIn("calculation errors", prompt)
+        self.assertEqual(
+            SubmissionAnswerPart.objects.get(submission=self.submission).answer_text, source
+        )
+        self.assertEqual(grade.call_args.args[3], source)
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
     def test_partial_work_reaches_grader_and_review_flags_clear_independently(self, grade):
         grade.return_value = self.grade()
         grade.return_value.needs_review = True
