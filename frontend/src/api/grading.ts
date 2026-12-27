@@ -1,4 +1,4 @@
-import { ApiError, apiRequest } from './client'
+import { ApiError, apiRequest, confirmationHeaders } from './client'
 import { aiAction } from './jobs'
 import { isSubmissionGrading } from './reviewData'
 
@@ -47,6 +47,7 @@ export type StudentSubmission = {
   ingestion_notes: string
   upload_source: 'manual' | 'file' | 'csv'
   has_grades: boolean
+  removed_questions: Record<string, string>
   grading_status: 'pending' | 'grading' | 'graded' | 'reviewed' | 'finalized' | 'failed'
   total_score: string | null
   last_error: string
@@ -160,8 +161,10 @@ export function createRubricCriterion(
     description: string
     max_points: string
   },
+  version?: string,
 ) {
   return apiRequest<RubricCriterion>(`/api/assignments/${assignmentId}/rubric`, {
+    headers: confirmationHeaders(version),
     method: 'POST',
     body: JSON.stringify(payload),
   })
@@ -170,15 +173,18 @@ export function createRubricCriterion(
 export function updateRubricCriterion(
   criterionId: number,
   payload: Partial<Pick<RubricCriterion, 'title' | 'description' | 'max_points'>>,
+  version?: string,
 ) {
   return apiRequest<RubricCriterion>(`/api/rubric-criteria/${criterionId}`, {
+    headers: confirmationHeaders(version),
     method: 'PATCH',
     body: JSON.stringify(payload),
   })
 }
 
-export function deleteRubricCriterion(criterionId: number) {
+export function deleteRubricCriterion(criterionId: number, version?: string) {
   return apiRequest<void>(`/api/rubric-criteria/${criterionId}`, {
+    headers: confirmationHeaders(version),
     method: 'DELETE',
   })
 }
@@ -186,8 +192,9 @@ export function deleteRubricCriterion(criterionId: number) {
 export function generateRubric(
   assignmentId: string,
   payload?: { question_part_id?: number; replace_existing?: boolean },
+  version?: string,
 ) {
-  return aiAction(`/api/assignments/${assignmentId}/rubric/generate`, payload ?? {})
+  return aiAction(`/api/assignments/${assignmentId}/rubric/generate`, payload ?? {}, version)
 }
 
 export function listSubmissions(assignmentId: string) {
@@ -285,6 +292,12 @@ export async function getSubmissionGrading(submissionId: number) {
     throw new ApiError('Could not load the review data. Refresh the page and try again.', 200, null)
   }
   return data
+}
+
+export function dismissRemovedQuestion(submissionId: number, questionId: string) {
+  return apiRequest<void>(`/api/submissions/${submissionId}/removed-questions/${questionId}`, {
+    method: 'DELETE',
+  })
 }
 
 export function saveQuestionReview(

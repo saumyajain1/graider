@@ -7,6 +7,7 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from apps.assignments.models import Assignment
 from apps.grading.models import GradingResult, StudentSubmission
+from apps.grading.services.saved_work import check_impact
 
 from .models import (
     ACTIVE_STATES,
@@ -111,7 +112,14 @@ def regrade_preview(submissions, question_id=None):
 
 
 def enqueue_job(
-    *, owner, operation, assignment_id, submission_id=None, options=None, request_key=None
+    *,
+    owner,
+    operation,
+    assignment_id,
+    submission_id=None,
+    options=None,
+    request_key=None,
+    confirmation_version="",
 ):
     """Return (job, created). An entire batch is admitted or nothing is written.
 
@@ -194,7 +202,11 @@ def enqueue_job(
             raise NotFound()
         submissions = []
         if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
-            queryset = StudentSubmission.objects.select_for_update(of=("self",)).filter(assignment=assignment).order_by("id")
+            queryset = (
+                StudentSubmission.objects.select_for_update(of=("self",))
+                .filter(assignment=assignment)
+                .order_by("id")
+            )
             if operation == AIJob.Operation.GRADE:
                 submission = queryset.filter(pk=submission_id).first()
                 if submission is None:
@@ -202,9 +214,13 @@ def enqueue_job(
                 submissions = [submission]
             else:
                 if options["regrade"]:
-                    queryset = queryset.exclude(grading_status="finalized").filter(finalized_at__isnull=True)
+                    queryset = queryset.exclude(grading_status="finalized").filter(
+                        finalized_at__isnull=True
+                    )
                 else:
-                    queryset = queryset.filter(grading_status__in=("pending", "failed"), grading_results__isnull=True)
+                    queryset = queryset.filter(
+                        grading_status__in=("pending", "failed"), grading_results__isnull=True
+                    )
                 # Inspect only limit+1 rows before rejecting an oversized batch.
                 submissions = list(queryset[: settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS + 1])
                 if len(submissions) > settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS:
@@ -239,6 +255,9 @@ def enqueue_job(
             recipe = capture_inputs(assignment, child_operation, options, submission, configuration)
             configuration = recipe["configuration"]
             _, targets = execution_plan(recipe)
+            if "impact" in recipe:
+                action = "replace" if operation == AIJob.Operation.QUESTIONS else "regenerate"
+                check_impact(confirmation_version, recipe["impact"], action)
             recipes.append((submission, recipe, targets))
         check_capacity(owner, len(recipes))
         validate_targets([key for _, _, keys in recipes for key in keys])

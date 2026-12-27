@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps.ai_jobs.admission import background_response
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
+from apps.grading.services import saved_work
 from apps.uploads import delete_upload_after_commit, private_file_response
 from config.schema import api_schema
 
@@ -167,6 +168,7 @@ class QuestionListCreateView(TeacherScopedView):
 @extend_schema_view(
     post=api_schema(
         request=QuestionGenerateSerializer,
+        protects_work=True,
         response=JobDetailSerializer,
         code=202,
         ai=True,
@@ -186,24 +188,33 @@ class QuestionGenerateView(TeacherScopedView):
 
 
 @extend_schema_view(
-    patch=api_schema(request=QuestionPartSerializer, response=QuestionPartSerializer),
-    delete=api_schema(code=204),
+    patch=api_schema(
+        request=QuestionPartSerializer, response=QuestionPartSerializer, protects_work=True
+    ),
+    delete=api_schema(code=204, protects_work=True),
 )
 class QuestionDetailView(TeacherScopedView):
     parser_classes = [JSONParser]
 
     @transaction.atomic
     def patch(self, request, question_id):
+        saved_work.lock_assignment(self.get_question(question_id).assignment_id)
         question = self.get_question(question_id, lock=True)
         serializer = QuestionPartSerializer(question, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        affected = saved_work.protect_question(request, question, serializer.validated_data)
         question = serializer.save()
+        if affected is not None:
+            saved_work.refresh_totals(question.assignment, affected)
         return Response(QuestionPartSerializer(question).data)
 
+    @transaction.atomic
     def delete(self, request, question_id):
-        question = self.get_question(question_id)
-        assignment = question.assignment
-        question.delete()
+        assignment = saved_work.lock_assignment(self.get_question(question_id).assignment_id)
+        question = self.get_question(question_id, lock=True)
+        saved_work.confirm_change(request, [question], "delete")
+        affected = saved_work.remove_work(assignment, [question])
+        saved_work.refresh_totals(assignment, affected)
         normalize_question_order(assignment)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

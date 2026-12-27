@@ -20,6 +20,7 @@ from apps.grading.models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
+from apps.grading.services.saved_work import ConfirmationRequired, impact_version
 
 from .models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
 from .services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
@@ -78,13 +79,25 @@ class JobFixtures:
     def enqueue(self, operation=AIJob.Operation.GRADE, **kwargs):
         if operation == AIJob.Operation.QUESTIONS:
             kwargs.setdefault("options", {"replace_existing": True})
-        return enqueue_job(
-            owner=self.owner,
-            operation=operation,
-            assignment_id=self.assignment.id,
-            **({"submission_id": self.submission.id} if operation == AIJob.Operation.GRADE else {}),
-            **kwargs,
-        )[0]
+
+        def submit(**approval):
+            return enqueue_job(
+                owner=self.owner,
+                operation=operation,
+                assignment_id=self.assignment.id,
+                **(
+                    {"submission_id": self.submission.id}
+                    if operation == AIJob.Operation.GRADE
+                    else {}
+                ),
+                **kwargs,
+                **approval,
+            )[0]
+
+        try:
+            return submit()
+        except ConfirmationRequired as warning:
+            return submit(confirmation_version=warning.detail["version"])
 
     def fail_job(self, job, state=JobState.FAILED):
         job.state = state
@@ -567,11 +580,15 @@ class JobAPITests(JobFixtures, TestCase):
     def test_list_and_detail_show_owned_metadata_without_inputs_or_checkpoints(self):
         self.assignment.teacher = self.other
         self.assignment.save()
+        options = {"replace_existing": True, "use_pdf": False}
         foreign = enqueue_job(
             owner=self.other,
             operation="questions",
             assignment_id=self.assignment.id,
-            options={"replace_existing": True},
+            options=options,
+            confirmation_version=impact_version(
+                list(self.assignment.question_parts.all()), "replace", options
+            ),
         )[0]
         response = self.client.get("/api/ai/jobs/")
         self.assertEqual(response.status_code, 200)

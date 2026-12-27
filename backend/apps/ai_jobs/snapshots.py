@@ -13,6 +13,7 @@ from rest_framework.exceptions import ValidationError
 from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED
 from apps.grading.services.openai_client import LLMConfigurationError, get_reasoning_effort
+from apps.grading.services.saved_work import impact_version
 from apps.grading.services.submission_workflow import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
@@ -26,10 +27,12 @@ OUTPUT_SCHEMA_VERSION = 1
 
 
 def output_schema_version(operation):
-    # Grading checkpoints include the inputs used to detect stale grades.
+    if operation in (AIJob.Operation.QUESTIONS, AIJob.Operation.RUBRIC):
+        # Earlier jobs lacked a saved-work publication guard.
+        return 3
     if operation == AIJob.Operation.GRADE:
         return 4
-    return 2 if operation == AIJob.Operation.QUESTIONS else OUTPUT_SCHEMA_VERSION
+    return OUTPUT_SCHEMA_VERSION
 
 
 def fingerprint(value):
@@ -208,6 +211,17 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
             for part in parts
         ],
     }
+    if operation == AIJob.Operation.QUESTIONS and options.get("replace_existing"):
+        snapshot["impact"] = impact_version(parts, "replace", options)
+    elif operation == AIJob.Operation.RUBRIC:
+        # Freeze the same affected set for confirmation and background publication.
+        targets = [
+            part
+            for part in questions
+            if (not question_id or part.id == question_id)
+            and (options.get("replace_existing") or not part.rubric_criteria.all())
+        ]
+        snapshot["impact"] = impact_version(targets, "rubric", options)
     if submission is not None:
         snapshot["submission"] = {
             "id": submission.id,

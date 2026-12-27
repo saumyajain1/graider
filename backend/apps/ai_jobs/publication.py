@@ -9,6 +9,7 @@ from apps.grading.models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
+from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
 from apps.grading.services.schemas import (
     GeneratedQuestionSetSchema,
     GeneratedReferenceAnswerSchema,
@@ -59,6 +60,27 @@ def lock_inputs(job):
     parts = list(QuestionPart.objects.select_for_update().filter(assignment_id=job.assignment_id))
     list(ReferenceAnswer.objects.select_for_update().filter(question_part__in=parts))
     list(RubricCriterion.objects.select_for_update().filter(question_part__in=parts))
+    if job.operation in (AIJob.Operation.QUESTIONS, AIJob.Operation.RUBRIC):
+        # A teacher can save a grade while the worker is waiting for a provider.
+        # Lock in review-save order before comparing the impact a second time.
+        list(
+            StudentSubmission.objects.select_for_update()
+            .filter(assignment_id=job.assignment_id)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        list(
+            GradingResult.objects.select_for_update()
+            .filter(question_part__in=parts)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        list(
+            SubmissionAnswerPart.objects.select_for_update()
+            .filter(question_part__in=parts)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
     if job.submission_id:
         StudentSubmission.objects.select_for_update().get(pk=job.submission_id)
         list(GradingResult.objects.select_for_update().filter(submission_id=job.submission_id))
@@ -74,11 +96,8 @@ def publish(job):
         parsed = GeneratedQuestionSetSchema.model_validate(checkpoints["extract"])
         assignment = job.assignment
         if job.input_snapshot["options"]["replace_existing"]:
-            assignment.question_parts.all().delete()
-            # Replacing questions invalidates published grades and totals as one change.
-            assignment.submissions.update(
-                grading_status="pending", total_score=None, finalized_at=None, last_error=""
-            )
+            affected = remove_work(assignment, list(assignment.question_parts.all()))
+            refresh_totals(assignment, affected)
         ids = []
         for index, part in enumerate(parsed.parts):
             key = build_part_key(assignment)
@@ -112,6 +131,7 @@ def publish(job):
                     answer.save()
             else:
                 parsed = GeneratedRubricSchema.model_validate(data)
+                flag_rubric_change(question_id)
                 RubricCriterion.objects.filter(question_part_id=question_id).delete()
                 RubricCriterion.objects.bulk_create(
                     [
@@ -155,6 +175,7 @@ def publish(job):
         result.feedback = data["feedback"]
         result.teacher_edited = False
         result.grading_inputs = data["grading_inputs"]
+        result.stale_changes = []
         result.reasoning_summary = data["reasoning"]
         result.confidence_score = data["confidence"]
         result.needs_review = data["needs_review"]
@@ -163,8 +184,18 @@ def publish(job):
     # copy of the transcription in mapping responses or per-question checkpoints.
     job.steps.update(checkpoint={})
     AIJobAttempt.objects.filter(step__job=job, step__key="map").update(output={})
+    if not job.input_snapshot["options"].get("question_part_id"):
+        submission.removed_questions = {}
     submission.total_score = calculate_submission_total(submission)
     submission.grading_status = "graded"
     submission.last_error = ""
-    submission.save(update_fields=("total_score", "grading_status", "last_error", "updated_at"))
+    submission.save(
+        update_fields=(
+            "total_score",
+            "grading_status",
+            "last_error",
+            "removed_questions",
+            "updated_at",
+        )
+    )
     return {"submission_id": submission.id, "assignment_id": job.assignment_id}

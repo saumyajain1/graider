@@ -219,16 +219,17 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(create_response.status_code, 201)
         criterion_id = create_response.data["id"]
 
+        url = reverse("rubric-criterion-detail", args=[criterion_id])
+        payload = {"description": "Matches the correct scientific definition."}
+        preview = self.client.patch(url, payload, format="json")
+        self.assertEqual(preview.status_code, 409)
         patch_response = self.client.patch(
-            reverse("rubric-criterion-detail", args=[criterion_id]),
-            {"description": "Matches the correct scientific definition."},
-            format="json",
+            url, payload, format="json", HTTP_X_CONFIRM_IMPACT=preview.data["version"]
         )
         self.assertEqual(patch_response.status_code, 200)
-
-        delete_response = self.client.delete(
-            reverse("rubric-criterion-detail", args=[criterion_id])
-        )
+        preview = self.client.delete(url)
+        self.assertEqual(preview.status_code, 409)
+        delete_response = self.client.delete(url, HTTP_X_CONFIRM_IMPACT=preview.data["version"])
         self.assertEqual(delete_response.status_code, 204)
         self.assertEqual(RubricCriterion.objects.count(), 0)
 

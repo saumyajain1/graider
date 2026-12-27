@@ -357,9 +357,7 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         )
         self.assertFalse(AIJob.objects.exists())
         self.ai_outputs["question_generation"] = {"parts": [{"text": "New draft", "max_marks": 2}]}
-        self.assertEqual(
-            self.client.post(url, {"replace_existing": True}, format="json").status_code, 202
-        )
+        self.assertEqual(self.confirm_replacement(url, {"replace_existing": True}).status_code, 202)
         self.assertTrue(assignment.question_parts.filter(id=part.pk).exists())
         self.drain_jobs()
         self.assertIsNone(self.ai_provider.call_args.kwargs["pdf_key"])
@@ -404,10 +402,8 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.ai_outputs["question_generation"] = {
             "parts": [{"part_type": "context", "text": "Header only"}]
         }
-        response = self.client.post(
-            reverse("question-generate", args=[assignment.pk]),
-            {"replace_existing": True},
-            format="json",
+        response = self.confirm_replacement(
+            reverse("question-generate", args=[assignment.pk]), {"replace_existing": True}
         )
         self.assertEqual(response.status_code, 202)
         self.drain_jobs()

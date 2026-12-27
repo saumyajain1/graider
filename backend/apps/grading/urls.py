@@ -8,6 +8,7 @@ from .views import (
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
     ReferenceAnswerListCreateView,
+    RemovedQuestionNoticeView,
     RubricCriterionDetailView,
     RubricGenerateView,
     RubricListCreateView,
@@ -23,6 +24,11 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "submissions/<int:submission_id>/removed-questions/<int:question_id>",
+        RemovedQuestionNoticeView.as_view(),
+        name="removed-question-notice",
+    ),
     path(
         "submissions/<int:submission_id>/answers/<int:question_id>",
         MappedAnswerEditView.as_view(),

@@ -1,4 +1,4 @@
-import { ApiError, apiRequest } from './client'
+import { ApiError, apiRequest, confirmationHeaders } from './client'
 import { isJobReceipt } from '../lib/aiJobs'
 
 export type JobState =
@@ -80,7 +80,7 @@ export function setAIActionOwner(owner: number) {
   actionOwner = owner
 }
 
-export async function aiAction(path: string, payload: unknown) {
+export async function aiAction(path: string, payload: unknown, version?: string) {
   const intent = `graider-ai-request:${actionOwner}:${path}:${JSON.stringify(payload)}`
   let key = pendingKeys.get(intent)
   try {
@@ -107,7 +107,7 @@ export async function aiAction(path: string, payload: unknown) {
     const result = await apiRequest<unknown>(path, {
       method: 'POST',
       body: JSON.stringify(payload),
-      headers: { 'Idempotency-Key': key },
+      headers: { 'Idempotency-Key': key, ...confirmationHeaders(version) },
     })
     if (!isJobReceipt(result)) {
       throw new ApiError(

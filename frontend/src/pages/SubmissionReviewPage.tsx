@@ -8,6 +8,7 @@ import { useAIJobs } from '../hooks/useAIJobs'
 import { AIJobNotice } from '../components/AIJobNotice'
 import { getApiErrorMessage } from '../api/errors'
 import {
+  dismissRemovedQuestion,
   finalizeSubmission,
   saveCorrection,
   gradePreview,
@@ -358,6 +359,11 @@ function ReviewEditor({
       {gradingResult?.stale_reasons?.length ? (
         <p className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-950">
           <strong>Stale</strong> · {gradingResult.stale_reasons.join(' · ')}
+          {gradingResult.stale_reasons.includes('Rubric changed') && (
+            <span className="mt-1 block">
+              The marks and feedback below use the rubric saved with this grade.
+            </span>
+          )}
         </p>
       ) : null}
       {gradingResult?.teacher_edited && (
@@ -649,6 +655,31 @@ export function SubmissionReviewPage() {
         </div>
       ) : null}
 
+      {Object.entries(submission.removed_questions ?? {}).map(([id, label]) => (
+        <div
+          key={id}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-50 px-4 py-3 text-sm text-blue-950"
+        >
+          <p>
+            <strong>Stale</strong> · Question {label} was removed. Totals now use the remaining
+            questions.
+          </p>
+          <button
+            type="button"
+            className="font-semibold underline"
+            onClick={async () => {
+              try {
+                await dismissRemovedQuestion(submission.id, id)
+                await refreshReviewData()
+              } catch (error) {
+                setErrorMessage(getApiErrorMessage(error))
+              }
+            }}
+          >
+            Dismiss notice
+          </button>
+        </div>
+      ))}
       {statusMessage ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
           {statusMessage}

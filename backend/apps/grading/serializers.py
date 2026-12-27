@@ -165,6 +165,7 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
             "upload_source",
             "grading_status",
             "has_grades",
+            "removed_questions",
             "total_score",
             "last_error",
             "finalized_at",
@@ -180,6 +181,7 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
             "upload_source",
             "grading_status",
             "has_grades",
+            "removed_questions",
             "total_score",
             "last_error",
             "finalized_at",
@@ -266,7 +268,7 @@ class GradingResultSerializer(serializers.ModelSerializer):
 
     def get_stale_reasons(self, result) -> list[str]:
         if not result.grading_inputs:
-            return []
+            return result.stale_changes
         from apps.ai_jobs import snapshots
         from apps.ai_jobs.recipes import grade_fingerprints
 
@@ -279,11 +281,12 @@ class GradingResultSerializer(serializers.ModelSerializer):
             self.context["grading_configuration"],
             snapshots.PROMPT_VERSION,
         )
-        return [
-            key + " changed"
-            for key, value in result.grading_inputs.items()
-            if current.get(key) != value
-        ]
+        reasons = list(result.stale_changes)
+        for key, value in result.grading_inputs.items():
+            reason = key + " changed"
+            if current.get(key) != value and reason not in reasons:
+                reasons.append(reason)
+        return reasons
 
     criterion_results = CriterionResultSerializer(many=True, read_only=True)
     question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)

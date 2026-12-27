@@ -108,6 +108,11 @@ export function SubmissionTable({
               <tr key={submission.id} className="align-top hover:bg-fuchsia-50/40">
                 <th scope="row" className="px-4 py-4 font-medium text-slate-950">
                   {submission.student_name}
+                  {Object.entries(submission.removed_questions ?? {}).map(([id, label]) => (
+                    <p key={id} className="mt-1 text-sm font-medium text-blue-800">
+                      Stale · {label} removed
+                    </p>
+                  ))}
                 </th>
                 <td className="px-4 py-4 text-slate-600">{submission.student_identifier || '—'}</td>
                 <td className="whitespace-nowrap px-4 py-4 tabular-nums">

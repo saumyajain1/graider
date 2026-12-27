@@ -21,6 +21,7 @@ def background_response(request, operation, assignment, *, options, submission=N
         assignment_id=assignment.id,
         submission_id=submission.id if submission else None,
         options=options,
+        confirmation_version=request.headers.get("X-Confirm-Impact", ""),
         request_key=request.headers.get("Idempotency-Key"),
     )
     return Response(JobDetailSerializer(job).data, status=202)

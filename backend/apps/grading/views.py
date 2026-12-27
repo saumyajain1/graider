@@ -61,6 +61,7 @@ from .serializers import (
     build_reference_answer_item,
     build_rubric_question_item,
 )
+from .services import saved_work
 from .services.submission_io import (
     CsvImportError,
     build_assignment_results_csv_response,
@@ -252,6 +253,7 @@ class ReferenceAnswerDetailView(TeacherScopedArtifactView):
     get=api_schema(response=RubricQuestionSerializer(many=True)),
     post=api_schema(
         request=RubricCriterionCreateSerializer,
+        protects_work=True,
         response=RubricCriterionResponseSerializer,
         code=201,
     ),
@@ -265,16 +267,19 @@ class RubricListCreateView(TeacherScopedArtifactView):
         ]
         return Response(RubricQuestionSerializer(items, many=True).data)
 
+    @transaction.atomic
     def post(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
+        saved_work.lock_assignment(assignment.pk)
         serializer = RubricCriterionCreateSerializer(
             data=request.data,
             context={"assignment": assignment},
         )
         serializer.is_valid(raise_exception=True)
-        question_part = assignment.question_parts.get(
+        question_part = assignment.question_parts.select_for_update().get(
             id=serializer.validated_data["question_part_id"]
         )
+        saved_work.protect_rubric(request, question_part, serializer.validated_data)
         criterion = RubricCriterion.objects.create(
             question_part=question_part,
             title=serializer.validated_data["title"],
@@ -295,6 +300,7 @@ class RubricListCreateView(TeacherScopedArtifactView):
         response=JobDetailSerializer,
         code=202,
         ai=True,
+        protects_work=True,
         errors={409: APIErrorSerializer},
     ),
 )
@@ -310,20 +316,34 @@ class RubricGenerateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     patch=api_schema(
-        request=RubricCriterionWriteSerializer, response=RubricCriterionResponseSerializer
+        request=RubricCriterionWriteSerializer,
+        response=RubricCriterionResponseSerializer,
+        protects_work=True,
     ),
-    delete=api_schema(code=204),
+    delete=api_schema(code=204, protects_work=True),
 )
 class RubricCriterionDetailView(TeacherScopedArtifactView):
+    def locked_criterion(self, criterion_id):
+        question = self.get_rubric_criterion(criterion_id).question_part
+        saved_work.lock_assignment(question.assignment_id)
+        question.assignment.question_parts.select_for_update().get(pk=question.pk)
+        return self.get_rubric_criterion(criterion_id)
+
+    @transaction.atomic
     def patch(self, request, criterion_id):
-        criterion = self.get_rubric_criterion(criterion_id)
+        criterion = self.locked_criterion(criterion_id)
         serializer = RubricCriterionWriteSerializer(criterion, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        saved_work.protect_rubric(
+            request, criterion.question_part, serializer.validated_data, criterion
+        )
         serializer.save(created_by_ai=False)
         return Response(RubricCriterionResponseSerializer(criterion).data)
 
+    @transaction.atomic
     def delete(self, request, criterion_id):
-        criterion = self.get_rubric_criterion(criterion_id)
+        criterion = self.locked_criterion(criterion_id)
+        saved_work.protect_rubric(request, criterion.question_part, None, criterion)
         question_part = criterion.question_part
         criterion.delete()
         normalize_rubric_order(question_part)
@@ -341,7 +361,9 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
-        serializer = StudentSubmissionSerializer(assignment.submissions.prefetch_related("grading_results"), many=True)
+        serializer = StudentSubmissionSerializer(
+            assignment.submissions.prefetch_related("grading_results"), many=True
+        )
         return Response(serializer.data)
 
     def post(self, request, assignment_id):
@@ -532,7 +554,13 @@ class AssignmentGradeAllView(TeacherScopedArtifactView):
     @api_schema(request=None, response=RegradePreviewSerializer)
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
-        return Response(regrade_preview(assignment.submissions.exclude(grading_status="finalized").filter(finalized_at__isnull=True)))
+        return Response(
+            regrade_preview(
+                assignment.submissions.exclude(grading_status="finalized").filter(
+                    finalized_at__isnull=True
+                )
+            )
+        )
 
     def post(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
@@ -577,6 +605,17 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
         return Response(SubmissionAnswerPartSerializer(part).data)
 
 
+class RemovedQuestionNoticeView(TeacherScopedArtifactView):
+    @api_schema(code=204)
+    @transaction.atomic
+    def delete(self, request, submission_id, question_id):
+        submission = self.get_submission(submission_id)
+        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        submission.removed_questions.pop(str(question_id), None)
+        submission.save(update_fields=("removed_questions", "updated_at"))
+        return Response(status=204)
+
+
 @extend_schema_view(
     get=api_schema(response=SubmissionGradingSerializer),
     patch=api_schema(
@@ -610,7 +649,10 @@ class SubmissionGradingView(TeacherScopedArtifactView):
             data=request.data, context={"grading_result": result}
         )
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get("grade_updated_at", result.updated_at) != result.updated_at:
+        if (
+            serializer.validated_data.get("grade_updated_at", result.updated_at)
+            != result.updated_at
+        ):
             return Response({"detail": "The grade changed. Reload before saving."}, status=409)
         try:
             result = save_grading_review(result, **serializer.normalized_data())

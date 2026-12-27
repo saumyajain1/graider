@@ -13,6 +13,7 @@ import {
   updateQuestion,
   type QuestionPart,
 } from '../api/assignments'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { getApiErrorMessage } from '../api/errors'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { canApprove, needsApproval } from '../lib/questionReview'
@@ -242,6 +243,7 @@ export function AssignmentQuestionsPage() {
   const { assignmentId } = useParams()
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
+  const { protect, dialog } = useSavedWorkConfirmation()
   const jobs = useAIJobs()
   const questionJob = jobs.find('questions', assignmentId)
   const [replacementVersion, setReplacementVersion] = useState(0)
@@ -286,7 +288,7 @@ export function AssignmentQuestionsPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ questionId, payload }: { questionId: number; payload: QuestionEditorPayload }) =>
-      updateQuestion(questionId, payload),
+      protect((version) => updateQuestion(questionId, payload, version)),
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
@@ -304,7 +306,7 @@ export function AssignmentQuestionsPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (questionId: number) => deleteQuestion(questionId),
+    mutationFn: (questionId: number) => protect((version) => deleteQuestion(questionId, version)),
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
@@ -325,10 +327,15 @@ export function AssignmentQuestionsPage() {
 
   const generateMutation = useMutation({
     mutationFn: () =>
-      generateQuestions(
-        assignmentId!,
-        Boolean(questionsQuery.data?.length),
-        Boolean(assignmentQuery.data?.uses_pdf),
+      protect(
+        (version) =>
+          generateQuestions(
+            assignmentId!,
+            Boolean(questionsQuery.data?.length),
+            Boolean(assignmentQuery.data?.uses_pdf),
+            version,
+          ),
+        drafts.isDirty(),
       ),
     onError: (error) => {
       setErrorMessage(getApiErrorMessage(error))
@@ -410,6 +417,7 @@ export function AssignmentQuestionsPage() {
 
   return (
     <WorkflowDraftProvider value={drafts}>
+      {dialog}
       <div className="space-y-8">
         <section className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
           <div className="rounded-[2rem] border border-slate-200 p-6">
@@ -468,10 +476,9 @@ export function AssignmentQuestionsPage() {
               disabled={isBusy || (!assignment.uses_pdf && !assignment.raw_assignment_text.trim())}
               onClick={() => {
                 if (
-                  (questions.length > 0 || drafts.isDirty()) &&
-                  !window.confirm(
-                    'Replace all questions, including unsaved question edits? Existing reference answers, rubrics, and per-question grading results will also be removed.',
-                  )
+                  !questions.length &&
+                  drafts.isDirty() &&
+                  !window.confirm('Discard unsaved question edits and extract new questions?')
                 )
                   return
                 generateMutation.mutate()

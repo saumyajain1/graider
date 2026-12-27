@@ -104,6 +104,7 @@ class StudentSubmission(models.Model):
         choices=GradingStatus.choices,
         default=GradingStatus.PENDING,
     )
+    removed_questions = models.JSONField(default=dict, blank=True)
     total_score = models.DecimalField(
         max_digits=8,
         decimal_places=2,
@@ -190,6 +191,7 @@ class GradingResult(models.Model):
     )
     score = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
     max_score = models.DecimalField(max_digits=6, decimal_places=2)
+    stale_changes = models.JSONField(default=list, blank=True)
     grading_inputs = models.JSONField(default=dict, blank=True)
     teacher_edited = models.BooleanField(default=False)
     feedback = models.TextField(blank=True)

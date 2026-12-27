@@ -34,7 +34,10 @@ def build_rubric_text(question_part):
 def calculate_submission_total(submission):
     total = Decimal("0")
     results = list(submission.grading_results.all())
-    if len(results) != question_queryset_for_assignment(submission.assignment).count():
+    if (
+        not results
+        or len(results) != question_queryset_for_assignment(submission.assignment).count()
+    ):
         return None
     for result in results:
         if result.criterion_results and any(
@@ -133,15 +136,16 @@ def validate_submission_ready_for_grading(submission):
 
 
 @transaction.atomic
-def save_grading_review(
-    grading_result, *, score, feedback, needs_review, criterion_results=None
-):
+def save_grading_review(grading_result, *, score, feedback, needs_review, criterion_results=None):
     submission = StudentSubmission.objects.select_for_update().get(pk=grading_result.submission_id)
     if submission.grading_status == StudentSubmission.GradingStatus.GRADING:
         raise SubmissionGradingInProgressError("Wait for grading to finish before editing results.")
-    if grading_result.pk and not submission.grading_results.filter(
-        pk=grading_result.pk, updated_at=grading_result.updated_at
-    ).exists():
+    if (
+        grading_result.pk
+        and not submission.grading_results.filter(
+            pk=grading_result.pk, updated_at=grading_result.updated_at
+        ).exists()
+    ):
         raise SubmissionGradingInProgressError("Grade changed. Reload before saving.")
     if grading_result.pk is None:
         existing = submission.grading_results.filter(

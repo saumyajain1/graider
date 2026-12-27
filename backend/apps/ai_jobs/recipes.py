@@ -101,7 +101,11 @@ def grade_fingerprints(question, configuration, prompt_version):
         ],
         "Shared context": generation.build_shared_context(question),
         "Reference answer": reference.answer_text if reference else "",
-        "Rubric": build_rubric_text(question),
+        # Moving a row changes presentation, not what earns marks.
+        "Rubric": [
+            [row.id, row.title, row.description, str(row.max_points)]
+            for row in question.rubric_criteria.order_by("id")
+        ],
         "Grading instructions": question.assignment.description,
     }
     if configuration is not None:
