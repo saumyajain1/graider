@@ -52,7 +52,7 @@ def frozen_assignment(snapshot, owner):
         description=source["description"],
         course_name=source["course_name"],
         raw_assignment_text=source["text"],
-        source_file=source["source_name"],
+        source_file="document.pdf" if snapshot.get("pdf_key") else source["source_name"],
     )
     parts = FrozenRows()
     for row in snapshot["parts"]:
@@ -89,13 +89,18 @@ def execute_recipe(step, service):
     job = step.job
     assignment = frozen_assignment(job.input_snapshot, job.owner)
     questions = assignment.question_parts.filter(part_type="question")
+    pdf_key = job.input_snapshot.get("pdf_key")
     if job.operation == AIJob.Operation.QUESTIONS:
-        return generation.generate_question_parts(assignment, service=service).model_dump(
-            mode="json"
-        )
+        return generation.generate_question_parts(
+            assignment, service=service, pdf_key=pdf_key
+        ).model_dump(mode="json")
     if step.key == "map":
         mapping = grading_pipeline.map_submission_answers(
-            assignment, job.input_snapshot["submission"]["text"], questions, service=service
+            assignment,
+            job.input_snapshot["submission"]["text"],
+            questions,
+            service=service,
+            pdf_key=pdf_key,
         )
         keys = [item.part_key for item in mapping.answers]
         if len(keys) != len(set(keys)) or set(keys) != {q.part_key for q in questions}:

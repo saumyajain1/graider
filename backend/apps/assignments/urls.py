@@ -9,9 +9,11 @@ from .views import (
     QuestionGenerateView,
     QuestionListCreateView,
     QuestionReorderView,
+    UploadLimitsView,
 )
 
 urlpatterns = [
+    path("upload-limits", UploadLimitsView.as_view(), name="upload-limits"),
     path("", AssignmentListCreateView.as_view(), name="assignment-list"),
     path("<int:assignment_id>", AssignmentDetailView.as_view(), name="assignment-detail"),
     path(

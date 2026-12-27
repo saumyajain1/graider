@@ -29,11 +29,13 @@ def inputs_match(job):
     if not assignment:
         return False
     submission = (
-        StudentSubmission.objects.filter(pk=job.submission_id).first()
+        StudentSubmission.objects.filter(pk=job.submission_id, assignment=assignment).first()
         if job.submission_id
         else None
     )
-    if submission and submission.grading_status in ("grading", "finalized"):
+    if job.submission_id and (
+        not submission or submission.grading_status in ("grading", "finalized")
+    ):
         return False
     try:
         snapshot = capture_inputs(

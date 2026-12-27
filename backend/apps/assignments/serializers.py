@@ -12,7 +12,7 @@ from apps.uploads import (
 )
 
 from .models import Assignment, QuestionPart
-from .services import extract_text_from_uploaded_file, is_supported_text_upload
+from .services import extract_assignment_source, is_supported_text_upload
 
 
 def build_part_key(assignment):
@@ -78,7 +78,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
                 {"source_file": "Only .txt and .pdf files are supported."}
             )
         if uploaded_file is not None:
-            check_file_size(uploaded_file, settings.GRAIDER_MAX_UPLOAD_BYTES)
+            check_file_size(uploaded_file, settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES)
         if "raw_assignment_text" in attrs:
             check_text_length(
                 attrs["raw_assignment_text"],
@@ -101,11 +101,13 @@ class AssignmentSerializer(serializers.ModelSerializer):
         note = ""
 
         if uploaded_file is not None:
-            extracted_text, note = extract_text_from_uploaded_file(uploaded_file)
+            extracted_text, note = extract_assignment_source(uploaded_file)
 
         raw_text = validated_data.get("raw_assignment_text", "").strip()
         if not raw_text or source_mode == "file":
-            if not extracted_text:
+            if not extracted_text and (
+                not uploaded_file or not uploaded_file.name.lower().endswith(".pdf")
+            ):
                 raise serializers.ValidationError(
                     {"source_file": (note or "No extractable text was found in the uploaded file.")}
                 )
@@ -138,10 +140,10 @@ class AssignmentSerializer(serializers.ModelSerializer):
             )
 
         if uploaded_file is not None:
-            extracted_text, note = extract_text_from_uploaded_file(uploaded_file)
-            if use_file and extracted_text:
+            extracted_text, note = extract_assignment_source(uploaded_file)
+            if use_file:
                 validated_data["raw_assignment_text"] = extracted_text
-            if use_file and not extracted_text:
+            if use_file and not extracted_text and not uploaded_file.name.lower().endswith(".pdf"):
                 raise serializers.ValidationError(
                     {"source_file": (note or "No extractable text was found in the uploaded file.")}
                 )
@@ -269,10 +271,15 @@ class SourcePreviewSerializer(serializers.Serializer):
     def validate_source_file(self, value):
         if not is_supported_text_upload(value):
             raise serializers.ValidationError("Only .txt and .pdf files are supported.")
-        check_file_size(value, settings.GRAIDER_MAX_UPLOAD_BYTES)
+        check_file_size(value, settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES)
         return value
 
 
+class UploadLimitsSerializer(serializers.Serializer):
+    assignment_bytes = serializers.IntegerField()
+    submission_bytes = serializers.IntegerField()
+
+
 class SourcePreviewResponseSerializer(serializers.Serializer):
-    extracted_text = serializers.CharField()
+    extracted_text = serializers.CharField(allow_blank=True)
     ingestion_notes = serializers.CharField(allow_blank=True)

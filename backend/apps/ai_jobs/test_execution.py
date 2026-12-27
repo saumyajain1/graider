@@ -1,3 +1,4 @@
+import base64
 import os
 import socket
 import sys
@@ -12,6 +13,8 @@ from unittest.mock import patch
 
 import httpx
 from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
@@ -26,12 +29,15 @@ from apps.grading.services.schemas import (
     GeneratedRubricSchema,
     SubmissionAnswerMappingSchema,
 )
+from apps.grading.services.usage import reserve_usage
+from apps.grading.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
 
 from .accounting import AttemptAccounting, RecipeService
 from .engine import claim_next, heartbeat, run_claim
 from .models import AIJob, AIJobAttempt, AIJobStep, JobState
 from .recipes import execute_recipe
 from .runtime import Worker, notify_worker
+from .serializers import JobDetailSerializer
 from .services import JobConflict, cancel_job, retry_job
 from .tests import JobFixtures
 
@@ -175,6 +181,116 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
         self.assertEqual(self.assignment.question_parts.get().text, "New question")
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    def test_pdf_extraction_sends_original_privately_and_replays_saved_response(self):
+        content = pdf_with_pages(2)
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("private-student.pdf", ContentFile(content))
+        job = self.enqueue("questions")
+        key = self.assignment.source_file.name
+        self.assertEqual(job.input_snapshot["pdf_key"], key)
+        receipt = str(JobDetailSerializer(job).data)
+        self.assertNotIn(key, receipt)
+        self.assertNotIn("private-student.pdf", receipt)
+        encoded = base64.b64encode(content).decode()
+        self.assertNotIn(encoded, str(job.input_snapshot))
+        self.assertNotIn(encoded, receipt)
+
+        step_id, token = claim_next()
+        step = AIJobStep.objects.select_related("job").get(pk=step_id)
+        with patch("apps.ai_jobs.accounting.reserve_usage", wraps=reserve_usage) as reserve:
+            execute_recipe(step, RecipeService(step, token, client=self.provider_client))
+        self.assertGreater(reserve.call_args.kwargs["estimated_tokens"], 8192 + 2 * 4096)
+        parts = self.calls[0]["messages"][-1]["content"]
+        self.assertEqual(parts[1]["file"]["file_data"], "data:application/pdf;base64," + encoded)
+        self.assertEqual(parts[1]["file"]["filename"], "document.pdf")
+        self.assertNotIn(key, str(self.calls))
+        self.assertNotIn(Path(key).name, str(self.calls))
+        AIJobStep.objects.filter(pk=step_id).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.SUCCEEDED)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(LLMUsage.objects.count(), 1)
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
+    def test_submission_pdf_only_goes_to_mapping_and_replacement_blocks_publication(self):
+        content = pdf_with_pages(1)
+        self.submission.raw_response_text = ""
+        self.submission.response_file.save("work.pdf", ContentFile(content))
+        job = self.enqueue()
+        self.run_step()
+        file = self.calls[0]["messages"][-1]["content"][1]["file"]
+        self.assertEqual(base64.b64decode(file["file_data"].split(",")[1]), content)
+        self.callback = lambda _: self.submission.response_file.save(
+            "work.pdf", ContentFile(pdf_with_pages(2))
+        )
+        self.drain()
+        self.assertIsInstance(self.calls[1]["messages"][-1]["content"], str)
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.SUPERSEDED)
+        self.assertFalse(GradingResult.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    def test_inaccessible_pdf_fails_before_reservation_and_keeps_credentials_private(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
+        job = self.enqueue("questions")
+        with patch.object(default_storage, "open", side_effect=OSError("secret-signed-url")):
+            self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("Upload a valid", job.error_message)
+        self.assertNotIn("secret-signed-url", str(JobDetailSerializer(job).data))
+        self.assertFalse(self.calls)
+        self.assertFalse(LLMUsage.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    def test_pdf_removed_during_request_preserves_existing_questions(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
+        job = self.enqueue("questions")
+        self.callback = lambda _: default_storage.delete(job.input_snapshot["pdf_key"])
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertTrue(self.assignment.question_parts.filter(pk=self.question.pk).exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    def test_corrupt_saved_pdf_does_not_reach_provider_or_usage(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("corrupt.pdf", ContentFile(b"invalid"))
+        job = self.enqueue("questions")
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("Upload a valid", job.error_message)
+        self.assertFalse(self.calls)
+        self.assertFalse(LLMUsage.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_ASSIGNMENT_PDF_ENABLED=True)
+    def test_provider_error_cannot_echo_pdf_in_logs_or_job_detail(self):
+        content = pdf_with_pages(1)
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(content))
+        job = self.enqueue("questions")
+        encoded = base64.b64encode(content).decode()
+
+        def reject(request):
+            raise RuntimeError(str(request["messages"]) + "secret-signed-url")
+
+        self.callback = reject
+        with self.assertLogs("apps.grading.services.openai_client", "WARNING") as logs:
+            self.drain()
+        job.refresh_from_db()
+        public_output = str(logs.output) + str(JobDetailSerializer(job).data)
+        self.assertNotIn(encoded, public_output)
+        self.assertNotIn(job.input_snapshot["pdf_key"], public_output)
+        self.assertNotIn("secret-signed-url", public_output)
+        self.assertEqual(len(self.calls), 1)
 
     def test_saved_response_replays_after_death_before_checkpoint(self):
         job = self.enqueue("reference_answers", options={"replace_existing": True})

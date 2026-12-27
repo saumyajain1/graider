@@ -17,6 +17,7 @@ import {
 } from '../api/grading'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { useConfirmation } from '../hooks/useConfirmation'
+import { DocumentUpload } from '../components/DocumentUpload'
 import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
@@ -451,13 +452,12 @@ export function AssignmentSubmissionsPage() {
                 <span className="mb-2 block text-sm font-medium text-slate-700">
                   Submission file
                 </span>
-                <input
-                  type="file"
-                  accept=".pdf,.txt,application/pdf,text/plain"
-                  onChange={(event) =>
+                <DocumentUpload
+                  kind="submission"
+                  onSelect={(file) =>
                     setManualForm((current) => ({
                       ...current,
-                      response_file: event.target.files?.[0] ?? null,
+                      response_file: file,
                     }))
                   }
                   className="block w-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-4 text-sm text-slate-500"

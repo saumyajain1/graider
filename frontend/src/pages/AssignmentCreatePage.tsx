@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { createAssignment, type AssignmentPayload } from '../api/assignments'
+import { DocumentUpload } from '../components/DocumentUpload'
 import { useDraft, useDraftSaves } from '../hooks/useDraftSaves'
 import { getApiErrorMessage } from '../api/errors'
 
@@ -112,13 +113,12 @@ export function AssignmentCreatePage() {
               <span className="mb-2 block text-sm font-medium text-slate-700">
                 Upload source file
               </span>
-              <input
-                type="file"
-                accept=".txt,.pdf"
-                onChange={(event) =>
+              <DocumentUpload
+                kind="assignment"
+                onSelect={(file) =>
                   setForm((current) => ({
                     ...current,
-                    source_file: event.target.files?.[0] ?? null,
+                    source_file: file,
                   }))
                 }
                 className="block w-full rounded-2xl border border-dashed border-slate-300 px-4 py-4 text-sm text-slate-500"

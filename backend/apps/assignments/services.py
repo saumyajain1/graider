@@ -4,6 +4,7 @@ import unicodedata
 
 from django.conf import settings
 from pypdf import PdfReader
+from rest_framework.exceptions import ValidationError
 
 from apps.uploads import UploadTooLarge, check_file_size, check_text_length
 
@@ -78,9 +79,35 @@ def normalize_extracted_assignment_text(raw_text: str):
     return "\n".join(normalized_lines).strip()
 
 
-def extract_text_from_uploaded_file(uploaded_file, *, max_chars=None):
-    max_chars = max_chars or settings.GRAIDER_MAX_ASSIGNMENT_CHARS
-    check_file_size(uploaded_file, settings.GRAIDER_MAX_UPLOAD_BYTES)
+def inspect_pdf(stream, max_chars):
+    reader = PdfReader(stream, strict=True)
+    if reader.is_encrypted or not reader.pages:
+        raise ValueError("Encrypted or empty PDF")
+    if len(reader.pages) > settings.GRAIDER_MAX_PDF_PAGES:
+        raise UploadTooLarge(f"PDF exceeds the {settings.GRAIDER_MAX_PDF_PAGES}-page limit.")
+    chunks = []
+    character_count = 0
+    for page in reader.pages:
+        chunk = (page.extract_text() or "").strip()
+        character_count += len(chunk)
+        if character_count > max_chars:
+            raise UploadTooLarge(f"PDF text exceeds the {max_chars:,}-character limit.")
+        if chunk:
+            chunks.append(chunk)
+    return len(reader.pages), "\n\n".join(chunks)
+
+
+def extract_assignment_source(upload):
+    return extract_text_from_uploaded_file(
+        upload,
+        byte_limit=settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
+        max_chars=settings.GRAIDER_MAX_ASSIGNMENT_CHARS,
+        pdf_enabled=settings.GRAIDER_ASSIGNMENT_PDF_ENABLED,
+    )
+
+
+def extract_text_from_uploaded_file(uploaded_file, *, byte_limit, max_chars, pdf_enabled=False):
+    check_file_size(uploaded_file, byte_limit)
     file_name = uploaded_file.name.lower()
 
     if file_name.endswith(".txt"):
@@ -95,22 +122,9 @@ def extract_text_from_uploaded_file(uploaded_file, *, max_chars=None):
     if file_name.endswith(".pdf"):
         try:
             uploaded_file.seek(0)
-            reader = PdfReader(uploaded_file)
-            if len(reader.pages) > settings.GRAIDER_MAX_PDF_PAGES:
-                raise UploadTooLarge(
-                    f"PDF exceeds the {settings.GRAIDER_MAX_PDF_PAGES}-page limit."
-                )
-            chunks = []
-            character_count = 0
-            for page in reader.pages:
-                chunk = (page.extract_text() or "").strip()
-                character_count += len(chunk)
-                if character_count > max_chars:
-                    raise UploadTooLarge(f"PDF text exceeds the {max_chars:,}-character limit.")
-                if chunk:
-                    chunks.append(chunk)
-            extracted_text = "\n\n".join(chunks)
-            uploaded_file.seek(0)
+            _, extracted_text = inspect_pdf(uploaded_file, max_chars)
+            if pdf_enabled:
+                return "", "The original PDF will be used for AI processing."
             if extracted_text:
                 normalized = normalize_extracted_assignment_text(extracted_text)
                 check_text_length(normalized, max_chars)
@@ -118,14 +132,19 @@ def extract_text_from_uploaded_file(uploaded_file, *, max_chars=None):
                     normalized,
                     "PDF text was normalized conservatively. Complex math may still need a manual pass.",
                 )
-            return "", "PDF upload succeeded, but no extractable text was found."
+            return (
+                "",
+                "No text layer found. Paste text to use AI while scan processing is disabled.",
+            )
         except UploadTooLarge:
-            uploaded_file.seek(0)
             raise
         except Exception:
-            logger.exception("PDF text extraction failed")
+            logger.error("PDF validation failed")
+            raise ValidationError(
+                "PDF text could not be read. Upload a valid, unlocked PDF."
+            ) from None
+        finally:
             uploaded_file.seek(0)
-            return "", "PDF text could not be read. Try a text-based PDF or paste the text instead."
 
     return "", "Only .txt and .pdf files are supported for assignment uploads."
 

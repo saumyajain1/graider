@@ -13,6 +13,7 @@ import {
 import { ApiError } from '../api/client'
 import { getApiErrorMessage } from '../api/errors'
 import { useAIJobs } from '../hooks/useAIJobs'
+import { DocumentUpload } from '../components/DocumentUpload'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack, WorkflowContinue } from '../components/WorkflowNavigation'
@@ -263,14 +264,13 @@ export function AssignmentOverviewPage() {
                 <span className="mb-2 block text-sm font-medium text-slate-700">
                   Replace source file
                 </span>
-                <input
+                <DocumentUpload
                   key={fileInputVersion}
-                  type="file"
-                  accept=".txt,.pdf"
-                  onChange={(event) => {
+                  kind="assignment"
+                  onSelect={(file) => {
                     setForm((current) => ({
                       ...current,
-                      source_file: event.target.files?.[0] ?? null,
+                      source_file: file,
                     }))
                     setPreviewFile(null)
                     setFileError(null)

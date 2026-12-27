@@ -503,8 +503,8 @@ def build_shared_context(question_part: QuestionPart):
     return "\n\n".join(blocks).strip()
 
 
-def generate_question_parts(assignment: Assignment, *, service=None):
-    deterministic_result = parse_structured_pdf_questions(assignment)
+def generate_question_parts(assignment: Assignment, *, service=None, pdf_key=None):
+    deterministic_result = None if pdf_key else parse_structured_pdf_questions(assignment)
     if deterministic_result is not None:
         return repair_generated_question_parts(
             assignment, deterministic_result, service=service, strict=service is not None
@@ -513,11 +513,16 @@ def generate_question_parts(assignment: Assignment, *, service=None):
     service = service or OpenAIChatService()
     focus_question_number = derive_focus_question_number(assignment)
     source_name = get_assignment_source_name(assignment) or "Not provided"
-    normalized_text = normalize_assignment_text(assignment.raw_assignment_text)
+    normalized_text = (
+        "Read the attached PDF."
+        if pdf_key
+        else normalize_assignment_text(assignment.raw_assignment_text)
+    )
 
     return service.parse(
         user=assignment.teacher,
         operation="question_generation",
+        pdf_key=pdf_key,
         model=QUESTION_MODEL,
         response_format=GeneratedQuestionSetSchema,
         system_prompt=dedent(

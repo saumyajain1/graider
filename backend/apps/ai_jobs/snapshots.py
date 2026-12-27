@@ -7,6 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
@@ -68,6 +69,15 @@ def ai_configuration():
         raise ValidationError("Invalid AI model/reasoning configuration.") from exc
 
 
+def pdf_input(field, enabled, label):
+    if not field or not field.name.lower().endswith(".pdf"):
+        raise ValidationError(f"Add {label} text before continuing.")
+    if not enabled:
+        raise ValidationError(f"PDF processing is disabled. Add {label} text before continuing.")
+    # Uploads receive unique, immutable keys, even when the original names match.
+    return field.name
+
+
 def capture_inputs(assignment, operation, options, submission=None, configuration=None):
     parts = list(
         assignment.question_parts.select_related("reference_answer")
@@ -75,8 +85,11 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
         .order_by("display_order", "id")
     )
     questions = [part for part in parts if part.part_type == QuestionPart.PartType.QUESTION]
+    pdf_key = None
     if operation == AIJob.Operation.QUESTIONS and not assignment.raw_assignment_text.strip():
-        raise ValidationError("Add assignment text before extracting questions.")
+        pdf_key = pdf_input(
+            assignment.source_file, settings.GRAIDER_ASSIGNMENT_PDF_ENABLED, "assignment"
+        )
     if (
         operation == AIJob.Operation.QUESTIONS
         and parts
@@ -96,7 +109,9 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
         except SubmissionNotReadyError as exc:
             raise ValidationError(str(exc)) from exc
         if not submission.raw_response_text.strip():
-            raise ValidationError("Add submission text before grading.")
+            pdf_key = pdf_input(
+                submission.response_file, settings.GRAIDER_SUBMISSION_PDF_ENABLED, "submission"
+            )
     snapshot = {
         "snapshot_version": SNAPSHOT_VERSION,
         "prompt_version": PROMPT_VERSION,
@@ -164,6 +179,8 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
                 for row in GradingResult.objects.filter(submission=submission).order_by("id")
             ],
         }
+    if pdf_key:
+        snapshot["pdf_key"] = pdf_key
     return snapshot
 
 

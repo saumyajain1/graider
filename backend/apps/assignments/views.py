@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -21,6 +22,7 @@ from .serializers import (
     QuestionReorderSerializer,
     SourcePreviewResponseSerializer,
     SourcePreviewSerializer,
+    UploadLimitsSerializer,
 )
 
 
@@ -46,6 +48,17 @@ class TeacherScopedView(APIView):
             QuestionPart.objects.select_related("assignment", "assignment__teacher"),
             id=question_id,
             assignment__teacher=self.request.user,
+        )
+
+
+@extend_schema_view(get=api_schema(response=UploadLimitsSerializer))
+class UploadLimitsView(TeacherScopedView):
+    def get(self, request):
+        return Response(
+            {
+                "assignment_bytes": settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
+                "submission_bytes": settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+            }
         )
 
 
@@ -231,13 +244,14 @@ class AssignmentSourcePreviewView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, assignment_id):
-        from .services import extract_text_from_uploaded_file
+        from .services import extract_assignment_source
 
         self.get_assignment(assignment_id)
         serializer = SourcePreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        text, notes = extract_text_from_uploaded_file(serializer.validated_data["source_file"])
-        if not text.strip():
+        upload = serializer.validated_data["source_file"]
+        text, notes = extract_assignment_source(upload)
+        if not text.strip() and not upload.name.lower().endswith(".pdf"):
             return Response(
                 {"detail": notes or "No extractable text was found in this file."}, status=400
             )

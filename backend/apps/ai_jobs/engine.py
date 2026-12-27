@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -13,6 +14,7 @@ from apps.grading.services.openai_client import (
     LLMGenerationError,
     LLMSpendLimitError,
     LLMTransientError,
+    PDFInputError,
     public_llm_error,
 )
 from apps.grading.services.usage import LLMQuotaExceeded, finish_usage
@@ -275,11 +277,25 @@ def heartbeat(claims):
             )
 
 
+def verify_pdf_available(step):
+    key = step.job.input_snapshot.get("pdf_key")
+    if key and step.job.completed_steps + 1 == step.job.total_steps:
+        # Check object availability outside the coordinator transaction. Publication
+        # also rechecks the immutable key against the locked database rows.
+        try:
+            exists = default_storage.exists(key)
+        except Exception:
+            raise PDFInputError() from None
+        if not exists:
+            raise PDFInputError()
+
+
 def run_claim(step_id, token, *, client=None):
     try:
         step = assert_claim(step_id, token)
         metric("step_start", job_id=str(step.job_id), step_id=step.pk, key=step.key)
         output = execute_recipe(step, RecipeService(step, token, client=client))
+        verify_pdf_available(step)
         with transaction.atomic():
             lock_coordinator()
             step = assert_claim(step_id, token)

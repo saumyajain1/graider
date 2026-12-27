@@ -14,7 +14,6 @@ from apps.ai_jobs.serializers import GradingJobRequestSerializer, JobDetailSeria
 from apps.assignments.models import Assignment
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
 from apps.uploads import (
-    check_file_size,
     check_submission_capacity,
     check_text_length,
     original_name,
@@ -329,13 +328,15 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
         if uploaded_file is not None:
             if not is_supported_text_upload(uploaded_file):
                 return Response({"detail": "Only .txt and .pdf files are supported."}, status=400)
-            check_file_size(uploaded_file, settings.GRAIDER_MAX_UPLOAD_BYTES)
             extracted_text, ingestion_notes = extract_text_from_uploaded_file(
-                uploaded_file, max_chars=settings.GRAIDER_MAX_RESPONSE_CHARS
+                uploaded_file,
+                byte_limit=settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+                max_chars=settings.GRAIDER_MAX_RESPONSE_CHARS,
+                pdf_enabled=settings.GRAIDER_SUBMISSION_PDF_ENABLED,
             )
             if not raw_response_text.strip():
                 raw_response_text = extracted_text
-            if not raw_response_text.strip():
+            if not raw_response_text.strip() and not uploaded_file.name.lower().endswith(".pdf"):
                 detail = ingestion_notes or "No extractable text was found in the uploaded file."
                 return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
 

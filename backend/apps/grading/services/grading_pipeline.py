@@ -17,6 +17,7 @@ def map_submission_answers(
     question_parts: list[QuestionPart],
     *,
     service=None,
+    pdf_key=None,
 ):
     service = service or OpenAIChatService()
     question_listing = "\n".join(
@@ -34,6 +35,7 @@ def map_submission_answers(
     return service.parse(
         user=assignment.teacher,
         operation="answer_mapping",
+        pdf_key=pdf_key,
         model=MAPPING_MODEL,
         response_format=SubmissionAnswerMappingSchema,
         system_prompt=dedent(

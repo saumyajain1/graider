@@ -174,6 +174,15 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 GRAIDER_MAX_UPLOAD_BYTES = _positive_int_env("GRAIDER_MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
+GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES = _positive_int_env(
+    "GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES", GRAIDER_MAX_UPLOAD_BYTES
+)
+GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES = _positive_int_env(
+    "GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES", GRAIDER_MAX_UPLOAD_BYTES
+)
+# Activate independently after question extraction and answer mapping pass review.
+GRAIDER_ASSIGNMENT_PDF_ENABLED = False
+GRAIDER_SUBMISSION_PDF_ENABLED = False
 GRAIDER_MAX_PDF_PAGES = _positive_int_env("GRAIDER_MAX_PDF_PAGES", 30)
 GRAIDER_MAX_ASSIGNMENT_CHARS = _positive_int_env("GRAIDER_MAX_ASSIGNMENT_CHARS", 100_000)
 GRAIDER_MAX_RESPONSE_CHARS = _positive_int_env("GRAIDER_MAX_RESPONSE_CHARS", 50_000)
@@ -209,7 +218,12 @@ GRAIDER_AI_MAX_GRADING_QUESTIONS = _positive_int_env("GRAIDER_AI_MAX_GRADING_QUE
 if GRAIDER_AI_LEASE_SECONDS <= GRAIDER_AI_HEARTBEAT_SECONDS * 3:
     raise ImproperlyConfigured("GRAIDER_AI_LEASE_SECONDS must exceed three heartbeat intervals.")
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = GRAIDER_MAX_UPLOAD_BYTES
+DATA_UPLOAD_MAX_MEMORY_SIZE = max(
+    GRAIDER_MAX_UPLOAD_BYTES,
+    GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
+    GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+    GRAIDER_MAX_CSV_BYTES,
+)
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 
 _storage_endpoint = os.getenv("AWS_ENDPOINT_URL_S3", "")
@@ -351,10 +365,12 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"ai_metrics_console": {"class": "logging.StreamHandler"}},
     "loggers": {
+        # The SDK can include full prompts and inline documents in debug request logs.
+        "openai": {"level": "WARNING"},
         "graider.ai_metrics": {
             "handlers": ["ai_metrics_console"],
             "level": "INFO",
             "propagate": False,
-        }
+        },
     },
 }
