@@ -69,7 +69,9 @@ export type SubmissionAnswerPart = {
   source_label: string
   display_label: string
   question_text: string
-  extracted_answer_text: string
+  answer_text: string
+  extraction_status: 'readable' | 'partial' | 'blank' | 'unreadable' | ''
+  extraction_reason: string
   mapping_confidence: string | null
   created_at: string
   updated_at: string
@@ -238,6 +240,28 @@ export function importSubmissionsCsv(assignmentId: string, file: File) {
 
 export function getSubmission(submissionId: number) {
   return apiRequest<StudentSubmission>(`/api/submissions/${submissionId}`)
+}
+
+export function saveCorrection(
+  submissionId: number,
+  answer: SubmissionAnswerPart,
+  correction: string,
+) {
+  return apiRequest<SubmissionAnswerPart>(
+    `/api/submissions/${submissionId}/answers/${answer.question_part_id}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ answer_text: correction, updated_at: answer.updated_at }),
+    },
+  )
+}
+
+export function regradeAnswer(submissionId: number, answer: SubmissionAnswerPart) {
+  return aiAction(`/api/submissions/${submissionId}/grade`, {
+    regrade: true,
+    question_part_id: answer.question_part_id,
+    answer_updated_at: answer.updated_at,
+  })
 }
 
 export function gradeSubmission(submissionId: number, regrade = false) {

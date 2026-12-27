@@ -10,8 +10,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.ai_jobs.admission import background_response
-from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.serializers import GradingJobRequestSerializer, JobDetailSerializer
+from apps.ai_jobs.models import ACTIVE_STATES, AIJob
+from apps.ai_jobs.serializers import (
+    GradingJobRequestSerializer,
+    JobDetailSerializer,
+    SubmissionGradeRequestSerializer,
+)
+from apps.ai_jobs.services import lock_coordinator
 from apps.assignments.models import Assignment
 from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
@@ -29,12 +34,14 @@ from .models import (
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
+    SubmissionAnswerPart,
     SubmissionImport,
 )
 from .serializers import (
     ArtifactGenerationSerializer,
     GradingResultReviewSerializer,
     GradingResultSerializer,
+    MappedAnswerEditSerializer,
     ReferenceAnswerCreateSerializer,
     ReferenceAnswerItemSerializer,
     ReferenceAnswerWriteSerializer,
@@ -43,6 +50,7 @@ from .serializers import (
     RubricCriterionWriteSerializer,
     RubricQuestionSerializer,
     StudentSubmissionSerializer,
+    SubmissionAnswerPartSerializer,
     SubmissionCreateSerializer,
     SubmissionCsvUploadSerializer,
     SubmissionGradingSerializer,
@@ -348,8 +356,11 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
                 uploaded_file,
                 byte_limit=settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
                 max_chars=settings.GRAIDER_MAX_RESPONSE_CHARS,
-                pdf_enabled=settings.GRAIDER_SUBMISSION_PDF_ENABLED,
             )
+            if uploaded_file.name.lower().endswith(".pdf") and raw_response_text.strip():
+                raise ValidationError(
+                    "Choose a PDF or paste the response on its own so only the intended source is processed."
+                )
             if not raw_response_text.strip():
                 raw_response_text = extracted_text
             if not raw_response_text.strip() and not uploaded_file.name.lower().endswith(".pdf"):
@@ -472,7 +483,7 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
-        request=GradingJobRequestSerializer,
+        request=SubmissionGradeRequestSerializer,
         response=JobDetailSerializer,
         code=202,
         ai=True,
@@ -482,7 +493,7 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
 class SubmissionGradeView(TeacherScopedArtifactView):
     def post(self, request, submission_id):
         submission = self.get_submission(submission_id)
-        serializer = GradingJobRequestSerializer(data=request.data)
+        serializer = SubmissionGradeRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return background_response(
             request,
@@ -510,6 +521,40 @@ class AssignmentGradeAllView(TeacherScopedArtifactView):
         return background_response(
             request, AIJob.Operation.BATCH, assignment, options=serializer.validated_data
         )
+
+
+@extend_schema_view(
+    patch=api_schema(request=MappedAnswerEditSerializer, response=SubmissionAnswerPartSerializer)
+)
+class MappedAnswerEditView(TeacherScopedArtifactView):
+    @transaction.atomic
+    def patch(self, request, submission_id, question_id):
+        submission = self.get_submission(submission_id)
+        serializer = MappedAnswerEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        answer_text = serializer.validated_data["answer_text"]
+        check_text_length(answer_text, settings.GRAIDER_MAX_RESPONSE_CHARS, "Answer text")
+        lock_coordinator()
+        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        if (
+            submission.grading_status in ("grading", "finalized")
+            or submission.finalized_at
+            or AIJob.objects.filter(submission=submission, state__in=ACTIVE_STATES).exists()
+        ):
+            raise ValidationError("Finish grading or reopen this submission before correcting it.")
+        part = get_object_or_404(
+            SubmissionAnswerPart.objects.select_for_update(),
+            submission=submission,
+            question_part_id=question_id,
+            question_part__assignment=submission.assignment,
+            question_part__part_type="question",
+        )
+        if part.updated_at != serializer.validated_data["updated_at"]:
+            return Response({"detail": "The answer changed. Reload before saving."}, status=409)
+        if answer_text != part.answer_text:
+            part.answer_text = answer_text
+            part.save(update_fields=("answer_text", "updated_at"))
+        return Response(SubmissionAnswerPartSerializer(part).data)
 
 
 @extend_schema_view(

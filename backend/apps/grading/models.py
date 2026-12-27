@@ -146,7 +146,18 @@ class SubmissionAnswerPart(models.Model):
         on_delete=models.CASCADE,
         related_name="submission_answer_parts",
     )
-    extracted_answer_text = models.TextField(blank=True)
+
+    class ExtractionStatus(models.TextChoices):
+        READABLE = "readable", "Readable"
+        PARTIAL = "partial", "Partly readable"
+        BLANK = "blank", "Blank"
+        UNREADABLE = "unreadable", "Unreadable"
+
+    answer_text = models.TextField(blank=True)
+    extraction_status = models.CharField(
+        max_length=12, choices=ExtractionStatus.choices, blank=True
+    )
+    extraction_reason = models.TextField(blank=True)
     mapping_confidence = models.DecimalField(
         max_digits=4,
         decimal_places=2,

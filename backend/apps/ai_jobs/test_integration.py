@@ -212,7 +212,13 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             if schema == SubmissionAnswerMappingSchema:
                 data = {
                     "answers": [
-                        {"part_key": "Q1", "extracted_answer_text": "4", "mapping_confidence": 0.9}
+                        {
+                            "part_key": "Q1",
+                            "extracted_answer_text": "4",
+                            "extraction_status": "readable",
+                            "extraction_reason": None,
+                            "mapping_confidence": 0.9,
+                        }
                     ]
                 }
             else:

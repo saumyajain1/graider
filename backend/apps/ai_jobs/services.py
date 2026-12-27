@@ -107,14 +107,18 @@ def enqueue_job(
         if operation in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC)
         else {"replace_existing", "use_pdf"}
         if operation == AIJob.Operation.QUESTIONS
+        else {"regrade", "question_part_id", "answer_updated_at"}
+        if operation == AIJob.Operation.GRADE
         else {"regrade"}
-        if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH)
+        if operation == AIJob.Operation.BATCH
         else set()
     )
     if set(options) - allowed:
         raise ValidationError("Unsupported options for this AI operation.")
     if any(
-        type(value) is not bool for name, value in options.items() if name != "question_part_id"
+        type(value) is not bool
+        for name, value in options.items()
+        if name not in ("question_part_id", "answer_updated_at")
     ):
         raise ValidationError("Replacement and regrading options must be booleans.")
     if options.get("question_part_id") is not None and (
@@ -139,7 +143,13 @@ def enqueue_job(
             "use_pdf": options.get("use_pdf", False),
         }
     elif operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
-        options = {"regrade": options.get("regrade", False)}
+        if options.get("question_part_id") is not None:
+            if not options.get("regrade") or not isinstance(options.get("answer_updated_at"), str):
+                raise ValidationError("Explicitly regrade the saved answer version.")
+        elif "answer_updated_at" in options:
+            raise ValidationError("Choose a question to regrade.")
+        else:
+            options = {"regrade": options.get("regrade", False)}
     intent = fingerprint(
         {
             "operation": operation,
@@ -180,7 +190,8 @@ def enqueue_job(
                 if not submissions:
                     raise ValidationError("There are no eligible submissions to grade.")
             if (
-                assignment.question_parts.filter(part_type="question").count()
+                not options.get("question_part_id")
+                and assignment.question_parts.filter(part_type="question").count()
                 > settings.GRAIDER_AI_MAX_GRADING_QUESTIONS
             ):
                 raise ValidationError("Too many questions for background grading.")

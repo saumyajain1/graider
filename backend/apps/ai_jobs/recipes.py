@@ -120,10 +120,21 @@ def execute_recipe(step, service):
             question.reference_answer.answer_text if question.reference_answer else "",
             service=service,
         ).model_dump(mode="json")
-    mapped = job.steps.get(key="map").checkpoint["answers"]
-    answer = next(row for row in mapped if row["part_key"] == question.part_key)
-    text = answer["extracted_answer_text"].strip()
-    if text:
+    saved_answers = job.input_snapshot["submission"].get("saved_answers")
+    if saved_answers:
+        mapping = {}
+        text = saved_answers[str(question.id)]["text"]
+    else:
+        mapped = job.steps.get(key="map").checkpoint["answers"]
+        answer = next(row for row in mapped if row["part_key"] == question.part_key)
+        mapping = {
+            "answer_text": answer["extracted_answer_text"],
+            "mapping_confidence": answer["mapping_confidence"],
+            "extraction_status": answer["extraction_status"],
+            "extraction_reason": answer["extraction_reason"] or "",
+        }
+        text = mapping["answer_text"]
+    if text.strip():
         rubric = "\n".join(
             f"- criterion_id={c.id}: {c.title} ({c.max_points} pts): {c.description}"
             for c in question.rubric_criteria
@@ -140,7 +151,11 @@ def execute_recipe(step, service):
         )
     else:
         criteria = criterion_snapshots(question)
-        feedback = "No answer found for this question."
+        feedback = (
+            "No readable work was available for this question."
+            if mapping.get("extraction_status") == "unreadable"
+            else "No answer found for this question."
+        )
         reasoning, confidence, needs_review = (
             "No usable answer was present in the submission.",
             1,
@@ -152,8 +167,7 @@ def execute_recipe(step, service):
             )
     return {
         "question_id": question.id,
-        "answer_text": text,
-        "mapping_confidence": answer["mapping_confidence"],
+        **mapping,
         "criteria": criteria,
         "feedback": feedback,
         "reasoning": reasoning,

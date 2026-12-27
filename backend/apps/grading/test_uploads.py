@@ -336,14 +336,11 @@ class PrivateUploadTests(APITestCase):
         self.assertEqual(response.status_code, 413)
 
     @override_settings(GRAIDER_MAX_RESPONSE_CHARS=5)
-    def test_locally_extracted_submission_pdf_text_limit_returns_413(self):
+    def test_submission_txt_limit_is_independent_of_pdf_validation(self):
         assignment = self.make_assignment()
         response = self.client.post(
             reverse("submission-list", args=[assignment.pk]),
-            {
-                "student_name": "Alex",
-                "response_file": SimpleUploadedFile("long.pdf", pdf_with_pages(1)),
-            },
+            {"student_name": "Alex", "response_file": SimpleUploadedFile("long.txt", b"123456")},
             format="multipart",
         )
         self.assertEqual(response.status_code, 413)

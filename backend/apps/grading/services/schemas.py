@@ -75,12 +75,30 @@ class GeneratedRubricSchema(BaseModel):
 
 
 class SubmissionAnswerMappingItemSchema(BaseModel):
+    model_config = {"extra": "forbid"}
     part_key: str = Field(min_length=1)
-    extracted_answer_text: str = ""
+    extracted_answer_text: str
+    extraction_status: Literal["readable", "partial", "blank", "unreadable"]
+    extraction_reason: str | None
     mapping_confidence: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_transcription(self):
+        if "\x00" in self.extracted_answer_text or "\x00" in (self.extraction_reason or ""):
+            raise ValueError("The transcription cannot contain null characters.")
+        usable = bool(self.extracted_answer_text.strip())
+        if usable != (self.extraction_status in ("readable", "partial")):
+            raise ValueError("The extraction status must match the available work.")
+        self.extraction_reason = (self.extraction_reason or "").strip() or None
+        if self.extraction_status in ("partial", "unreadable") and not self.extraction_reason:
+            raise ValueError("Explain the specific difficulty reading the answer.")
+        if self.extraction_status == "blank" and self.extraction_reason:
+            raise ValueError("Use unreadable for work that could not be transcribed.")
+        return self
 
 
 class SubmissionAnswerMappingSchema(BaseModel):
+    model_config = {"extra": "forbid"}
     answers: list[SubmissionAnswerMappingItemSchema]
 
 

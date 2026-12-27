@@ -84,3 +84,20 @@ test('rejects non-JSON and non-object responses', () => {
     assert.equal(isSubmissionGrading(value), false)
   }
 })
+
+test('review loads partial work and accepts an answer cleared by the teacher', () => {
+  const review = ungraded()
+  const answer = {
+    question_part_id: 3,
+    answer_text: '42',
+    extraction_status: 'partial',
+    extraction_reason: 'Unclear second line',
+    updated_at: '2026-10-01T12:00:00Z',
+  }
+  review.answer_parts = [answer]
+  assert.equal(isSubmissionGrading(review), true)
+  answer.answer_text = ''
+  assert.equal(isSubmissionGrading(review), true)
+  answer.extraction_status = 'unknown'
+  assert.equal(isSubmissionGrading(review), false)
+})

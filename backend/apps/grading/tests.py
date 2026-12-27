@@ -247,7 +247,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(StudentSubmission.objects.count(), 2)
 
-    def test_manual_submission_pdf_upload_extracts_text(self):
+    def test_pdf_upload_preserves_original_for_mapping(self):
         upload = SimpleUploadedFile(
             "submission.pdf",
             build_pdf("Student answer: gradient descent converges."),
@@ -267,7 +267,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 201)
         submission = StudentSubmission.objects.get(student_name="Taylor")
         self.assertEqual(submission.upload_source, StudentSubmission.UploadSource.FILE)
-        self.assertIn("gradient descent converges", submission.raw_response_text)
+        self.assertEqual(submission.raw_response_text, "")
+        self.assertTrue(submission.response_file)
         self.assertIn("submission", submission.response_file.name)
         self.assertTrue(submission.response_file.name.endswith(".pdf"))
 
@@ -284,6 +285,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
                 {
                     "part_key": "Q1",
                     "extracted_answer_text": "Mapped answer",
+                    "extraction_status": "readable",
+                    "extraction_reason": None,
                     "mapping_confidence": 0.9,
                 }
             ]

@@ -9,6 +9,8 @@ import { AIJobNotice } from '../components/AIJobNotice'
 import { getApiErrorMessage } from '../api/errors'
 import {
   finalizeSubmission,
+  saveCorrection,
+  regradeAnswer,
   getSubmissionGrading,
   saveQuestionReview,
   type CriterionReview,
@@ -34,6 +36,133 @@ function scoreCents(value: string | null, max: string): number | null {
   return cents >= 0 && cents <= Math.round(Number(max) * 100) ? cents : null
 }
 
+function MappedAnswerEditor({
+  answer,
+  submissionId,
+  locked,
+  canRegrade,
+  refresh,
+}: {
+  answer: SubmissionAnswerPart
+  submissionId: number
+  locked: boolean
+  canRegrade: boolean
+  refresh: () => Promise<void>
+}) {
+  const jobs = useAIJobs()
+  const drafts = useDraftSaves()
+  const saved = answer.answer_text
+  const [value, setValue] = useState(saved)
+  const [editing, setEditing] = useState(false)
+  const dirty = editing && value !== saved
+  const save = useMutation({
+    mutationFn: (correction: string) => saveCorrection(submissionId, answer, correction),
+    onSuccess: async () => {
+      setEditing(false)
+      await refresh()
+    },
+  })
+  const grade = useMutation({
+    mutationFn: () => regradeAnswer(submissionId, answer),
+    onSuccess: (job) => {
+      jobs.track(job)
+    },
+    onError: () => jobs.refresh(),
+  })
+  useDraft(`correction-${answer.id}`, {
+    dirty,
+    validate: () => {},
+    save: () => (dirty ? save.mutateAsync(value) : Promise.resolve()),
+  })
+  const busy =
+    locked || save.isPending || grade.isPending || Boolean(jobs.forSubmission(submissionId))
+  return (
+    <div className="mt-3 space-y-3 text-sm text-slate-700">
+      {editing ? (
+        <>
+          <label className="block font-medium">
+            Edit answer
+            <textarea
+              rows={6}
+              value={value}
+              disabled={busy}
+              onChange={(event) => setValue(event.target.value)}
+              className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal"
+            />
+          </label>
+          <p>Saving keeps the current marks. Regrade separately to score the edited answer.</p>
+          <button
+            type="button"
+            disabled={busy || !dirty}
+            onClick={() => save.mutate(value)}
+            className="rounded-full bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-50"
+          >
+            Save answer
+          </button>
+          <button
+            type="button"
+            className="ml-4 underline"
+            disabled={busy}
+            onClick={() => {
+              setValue(saved)
+              setEditing(false)
+              save.reset()
+            }}
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="whitespace-pre-wrap break-words">
+            {saved.trim() ? saved : 'No readable answer saved.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={busy}
+              className="font-semibold text-fuchsia-800 underline disabled:opacity-50"
+              onClick={() => {
+                setValue(saved)
+                save.reset()
+                grade.reset()
+                setEditing(true)
+              }}
+            >
+              Edit answer
+            </button>
+            {canRegrade && (
+              <button
+                type="button"
+                disabled={busy || drafts.hasChanges}
+                className="rounded-full border border-fuchsia-300 bg-white px-3 py-2 font-semibold text-fuchsia-900 disabled:opacity-50"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Regrade just this question using the saved answer? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.',
+                    )
+                  )
+                    grade.mutate()
+                }}
+              >
+                Regrade this question with AI
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {save.isSuccess && !editing && !grade.isSuccess && (
+        <p role="status">Answer saved. Marks change only after a regrade or manual edit.</p>
+      )}
+      {(save.isError || grade.isError) && (
+        <p role="alert" className="text-rose-700">
+          {getApiErrorMessage(save.error ?? grade.error)}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function ReviewEditor({
   question,
   referenceAnswer,
@@ -42,7 +171,13 @@ function ReviewEditor({
   isBusy,
   onSave,
   onTotal,
+  submissionId,
+  finalized,
+  refresh,
 }: {
+  submissionId: number
+  finalized: boolean
+  refresh: () => Promise<void>
   question: RubricQuestion
   referenceAnswer: string
   answerPart?: SubmissionAnswerPart
@@ -166,11 +301,40 @@ function ReviewEditor({
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl bg-slate-50 p-4">
           <h3 className="text-sm font-semibold text-slate-700">Student answer</h3>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-            {answerPart
-              ? answerPart.extracted_answer_text || 'No answer found for this question.'
-              : 'Answers have not been mapped to questions yet. Read the full submission above to enter marks manually.'}
-          </p>
+          {answerPart?.extraction_reason && (
+            <div className="mt-2 rounded-xl bg-amber-100 px-3 py-2 text-sm text-amber-950">
+              <strong>
+                <span aria-hidden="true">⚠ </span>Extraction
+                {answerPart.extraction_status === 'unreadable'
+                  ? ' · Unreadable'
+                  : answerPart.extraction_status === 'partial'
+                    ? ' · Partial'
+                    : ''}
+              </strong>
+              <p className="mt-1 whitespace-pre-wrap">{answerPart.extraction_reason}</p>
+            </div>
+          )}
+          {gradingResult?.needs_review && (
+            <div className="mt-2 rounded-xl bg-purple-100 px-3 py-2 text-sm text-purple-950">
+              <strong>
+                <span aria-hidden="true">◆ </span>Grading
+              </strong>
+              <p className="mt-1 whitespace-pre-wrap">
+                {gradingResult.reasoning_summary || 'Review the suggested marks before finalizing.'}
+              </p>
+            </div>
+          )}
+          {answerPart ? (
+            <MappedAnswerEditor
+              answer={answerPart}
+              submissionId={submissionId}
+              locked={isBusy || finalized}
+              canRegrade={Boolean(gradingResult) && validSetup}
+              refresh={refresh}
+            />
+          ) : (
+            <p className="mt-2">Read the original submission below to grade manually.</p>
+          )}
         </div>
         <details className="rounded-xl bg-slate-50 p-4">
           <summary className="cursor-pointer text-sm font-semibold text-slate-700">
@@ -287,7 +451,7 @@ function ReviewEditor({
               setDraft((current) => ({ ...current, needsReview: event.target.checked }))
             }
           />
-          Keep this item flagged for review
+          Keep this grading flag for review
         </label>
         <div>
           <button
@@ -453,8 +617,8 @@ export function SubmissionReviewPage() {
           </h2>
           <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
             Save and finalize saves your edits, checks that every question is scored, and marks this
-            submission complete. Clear all review flags first. Editing a finalized review reopens
-            it.
+            submission complete. Clear the Grading flags first. Extraction notes can stay. Editing a
+            finalized review reopens it.
           </p>
           <button
             type="button"
@@ -511,22 +675,25 @@ export function SubmissionReviewPage() {
               : ''}
           </p>
         </div>
-        <details className="mt-4" open={!grading.answer_parts.length}>
-          <summary className="cursor-pointer text-sm font-semibold text-slate-700">
-            Full student submission
-          </summary>
-          <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-            {submission.raw_response_text || 'No response text was extracted.'}
-          </p>
-          {submission.response_file_url ? (
-            <a
-              href={submission.response_file_url}
-              className="mt-3 inline-block text-sm text-fuchsia-700 underline"
-            >
-              {submission.response_filename || 'Download original submission'}
-            </a>
-          ) : null}
-        </details>
+        {!grading.answer_parts.length && submission.raw_response_text && (
+          <details className="mt-4" open>
+            <summary className="cursor-pointer text-sm font-semibold text-slate-700">
+              Original response for manual grading
+            </summary>
+            <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600">
+              {submission.raw_response_text}
+            </p>
+          </details>
+        )}
+        {submission.response_file_url ? (
+          <a
+            href={submission.response_file_url}
+            className="mt-3 inline-block text-sm text-fuchsia-700 underline"
+          >
+            {submission.response_filename || 'Download original submission'}
+          </a>
+        ) : null}
+
         {submission.ingestion_notes ? (
           <p className="mt-3 text-sm text-amber-800">{submission.ingestion_notes}</p>
         ) : null}
@@ -555,6 +722,9 @@ export function SubmissionReviewPage() {
               finalizeMutation.isPending ||
               submission.grading_status === 'grading'
             }
+            submissionId={submission.id}
+            finalized={submission.grading_status === 'finalized'}
+            refresh={refreshReviewData}
             answerPart={answerPartsByQuestionId.get(question.question_part_id)}
             onSave={(payload) => updateMutation.mutateAsync(payload)}
             onTotal={onTotal}

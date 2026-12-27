@@ -33,7 +33,12 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
       (answer) =>
         record(answer) &&
         typeof answer.question_part_id === 'number' &&
-        typeof answer.extracted_answer_text === 'string',
+        typeof answer.answer_text === 'string' &&
+        typeof answer.updated_at === 'string' &&
+        typeof answer.extraction_reason === 'string' &&
+        ['', 'readable', 'partial', 'blank', 'unreadable'].includes(
+          String(answer.extraction_status),
+        ),
     ) &&
     Array.isArray(value.questions) &&
     value.questions.every(

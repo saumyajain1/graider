@@ -18,6 +18,7 @@ from apps.grading.models import (
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
+    SubmissionAnswerPart,
 )
 
 from .models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
@@ -312,6 +313,11 @@ class AdmissionTests(JobFixtures, TestCase):
         self.submission.save()
         with self.assertRaises(JobConflict):
             self.enqueue()
+        with self.assertRaisesMessage(ValidationError, "no saved mapping"):
+            self.enqueue(options={"regrade": True})
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
+        )
         job = self.enqueue(options={"regrade": True})
         result.refresh_from_db()
         self.assertEqual(result.final_score, 5)

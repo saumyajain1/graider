@@ -16,7 +16,7 @@ from apps.grading.services.schemas import (
 )
 from apps.grading.services.submission_workflow import calculate_submission_total
 
-from .models import AIJob
+from .models import AIJob, AIJobAttempt
 from .snapshots import capture_inputs, fingerprint, inputs_unchanged
 
 
@@ -132,14 +132,17 @@ def publish(job):
         if key == "map":
             continue
         question_id = data["question_id"]
-        SubmissionAnswerPart.objects.update_or_create(
-            submission=submission,
-            question_part_id=question_id,
-            defaults={
-                "extracted_answer_text": data["answer_text"],
-                "mapping_confidence": data["mapping_confidence"],
-            },
-        )
+        if "answer_text" in data:
+            SubmissionAnswerPart.objects.update_or_create(
+                submission=submission,
+                question_part_id=question_id,
+                defaults={
+                    "answer_text": data["answer_text"],
+                    "mapping_confidence": data["mapping_confidence"],
+                    "extraction_status": data["extraction_status"],
+                    "extraction_reason": data["extraction_reason"],
+                },
+            )
         result, created = GradingResult.objects.get_or_create(
             submission=submission,
             question_part_id=question_id,
@@ -197,6 +200,10 @@ def publish(job):
         result.confidence_score = data["confidence"]
         result.needs_review = data["needs_review"]
         result.save()
+    # Once the complete grade is published, recovery no longer needs a second
+    # copy of the transcription in mapping responses or per-question checkpoints.
+    job.steps.update(checkpoint={})
+    AIJobAttempt.objects.filter(step__job=job, step__key="map").update(output={})
     submission.total_score = calculate_submission_total(submission)
     submission.grading_status = "graded"
     submission.last_error = ""

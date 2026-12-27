@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.files.storage import default_storage
 from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
 
-from apps.assignments.services import inspect_pdf, read_submission_pdf
+from apps.assignments.services import inspect_pdf
 from config.ai_metrics import provider_timing
 
 from ..models import LLMUsage
@@ -132,11 +132,8 @@ def pdf_content(key, operation, prompt):
             raise PDFInputError()
         reader = inspect_pdf(BytesIO(data))
         pages = len(reader.pages)
-        if operation == "question_generation":
-            # Reserve text headroom without interpreting the PDF locally.
-            text_tokens = min(len(data), text_limit)
-        else:
-            text_tokens = len(read_submission_pdf(reader, text_limit).encode("utf-8"))
+        # Reserve text headroom without interpreting the document locally.
+        text_tokens = min(len(data), text_limit)
     except Exception:
         # Storage errors can include signed URLs. Keep exception details private.
         raise PDFInputError() from None

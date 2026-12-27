@@ -4,6 +4,7 @@ from .views import (
     AssignmentExportCsvView,
     AssignmentGradeAllView,
     GradingResultDetailView,
+    MappedAnswerEditView,
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
     ReferenceAnswerListCreateView,
@@ -22,6 +23,11 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "submissions/<int:submission_id>/answers/<int:question_id>",
+        MappedAnswerEditView.as_view(),
+        name="mapped-answer-edit",
+    ),
     path(
         "assignments/<int:assignment_id>/reference-answers",
         ReferenceAnswerListCreateView.as_view(),

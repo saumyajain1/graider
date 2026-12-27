@@ -215,6 +215,11 @@ class SubmissionCreateSerializer(serializers.Serializer):
     response_file = serializers.FileField(required=False, allow_null=True)
 
 
+class MappedAnswerEditSerializer(serializers.Serializer):
+    answer_text = serializers.CharField(allow_blank=True, trim_whitespace=False)
+    updated_at = serializers.DateTimeField()
+
+
 class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
     question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)
     part_key = serializers.CharField(source="question_part.part_key", read_only=True)
@@ -231,7 +236,9 @@ class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
             "source_label",
             "display_label",
             "question_text",
-            "extracted_answer_text",
+            "answer_text",
+            "extraction_status",
+            "extraction_reason",
             "mapping_confidence",
             "created_at",
             "updated_at",

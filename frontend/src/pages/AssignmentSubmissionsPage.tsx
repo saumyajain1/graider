@@ -217,6 +217,11 @@ export function AssignmentSubmissionsPage() {
         if (!manualDirty) return
         if (!manualForm.student_name.trim())
           throw new Error('Enter the student name or clear the new submission draft.')
+        if (
+          manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
+          manualForm.raw_response_text.trim()
+        )
+          throw new Error('Choose just the PDF or the pasted text.')
         if (!manualForm.raw_response_text.trim() && !manualForm.response_file)
           throw new Error('Provide response text or a submission file before continuing.')
       },
@@ -311,6 +316,10 @@ export function AssignmentSubmissionsPage() {
             <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
               Prepare reference answers and rubric criteria for every question before grading.
               Review the results and retry any submissions that need attention.
+            </p>
+            <p className="mt-4 text-sm leading-6 text-amber-100">
+              On the first grade, Graider sends the complete student PDF, including names and page
+              images, to OpenAI once to match work to questions. Images can increase token usage.
             </p>
             <AIButton
               job={batchJob}
@@ -464,6 +473,13 @@ export function AssignmentSubmissionsPage() {
                 />
               </label>
 
+              {manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
+                manualForm.raw_response_text.trim() && (
+                  <p role="alert" className="mt-3 text-sm text-amber-900">
+                    Choose one source. Remove the PDF to use pasted text, or clear the pasted text
+                    to use the PDF.
+                  </p>
+                )}
               {manualForm.response_file ? (
                 <div className="mt-4 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
                   Selected file: {manualForm.response_file.name}
@@ -484,7 +500,7 @@ export function AssignmentSubmissionsPage() {
                     }))
                   }
                   className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                  placeholder="Paste the student's full response here, or leave this blank and upload a PDF/TXT file above."
+                  placeholder="Paste the student's response, or leave blank when uploading a PDF."
                 />
               </label>
 
@@ -494,6 +510,10 @@ export function AssignmentSubmissionsPage() {
                   drafts.isSaving ||
                   createMutation.isPending ||
                   !manualForm.student_name.trim() ||
+                  Boolean(
+                    manualForm.response_file?.name.toLowerCase().endsWith('.pdf') &&
+                    manualForm.raw_response_text.trim(),
+                  ) ||
                   (!manualForm.raw_response_text.trim() && !manualForm.response_file)
                 }
                 className="mt-5 rounded-full bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
@@ -601,6 +621,10 @@ export function AssignmentSubmissionsPage() {
           </div>
 
           <div className="mt-5">
+            <p className="mb-3 text-sm text-slate-600">
+              First-time PDF grading sends all pages to OpenAI for extraction. Scoring and regrading
+              use only saved answers, including teacher edits.
+            </p>
             <SubmissionTable
               submissions={submissions}
               assignmentId={assignment.id}

@@ -23,7 +23,7 @@ from openai import APIConnectionError, RateLimitError
 from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
-from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
+from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage, SubmissionAnswerPart
 from apps.grading.services.schemas import (
     GeneratedQuestionGradeSchema,
     GeneratedQuestionSetSchema,
@@ -68,6 +68,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
                     {
                         "part_key": q.part_key,
                         "extracted_answer_text": "2+2=4",
+                        "extraction_status": "readable",
+                        "extraction_reason": None,
                         "mapping_confidence": 0.9,
                     }
                     for q in self.assignment.question_parts.filter(part_type="question")
@@ -281,6 +283,73 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(second.parent_key, setup.parent_key)
         self.assertIsNone(second.max_marks)
         self.assertTrue(second.approval_pending)
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
+    def test_two_page_scan_maps_once_and_a_correction_regrades_one_question(self):
+        other = self.make_question("Q2")
+        pages = [Image.new("RGB", (520, 320), "white") for _ in range(2)]
+        ImageDraw.Draw(pages[0]).text((20, 40), "1. 2+2 = ", fill="black")
+        ImageDraw.Draw(pages[1]).text((20, 40), "5\n2. 4", fill="black")
+        file = BytesIO()
+        pages[0].save(file, "PDF", save_all=True, append_images=pages[1:])
+        self.submission.raw_response_text = ""
+        self.submission.response_file.save("scan.pdf", ContentFile(file.getvalue()))
+
+        def provider(**kwargs):
+            if kwargs["response_format"] == GeneratedQuestionGradeSchema:
+                self.question = (
+                    other if "Answer for two" in kwargs["messages"][-1]["content"] else first
+                )
+            result = self.provider(**kwargs)
+            if kwargs["response_format"] == SubmissionAnswerMappingSchema:
+                for item in result.choices[0].message.parsed.answers:
+                    item.extracted_answer_text = (
+                        "2+2=\n5" if item.part_key == "Q1" else "Answer for two"
+                    )
+            return result
+
+        first = self.question
+        self.provider_client.chat.completions.parse = provider
+        job = self.enqueue()
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, "succeeded", job.error_message)
+        self.assertEqual(len(self.calls), 3)
+        self.assertIn("2+2=\n5", self.calls[1]["messages"][-1]["content"])
+        self.assertFalse(job.steps.exclude(checkpoint={}).exists())
+        self.assertFalse(
+            AIJobAttempt.objects.filter(step__job=job, step__key="map").exclude(output={}).exists()
+        )
+        self.assertEqual(self.submission.response_file.read(), file.getvalue())
+        untouched = self.submission.grading_results.get(question_part=other)
+        before = untouched.updated_at
+        answer = self.submission.answer_parts.get(question_part=first)
+        answer.answer_text = "Corrected line\n42"
+        answer.save()
+        self.enqueue(
+            options={
+                "regrade": True,
+                "question_part_id": first.pk,
+                "answer_updated_at": answer.updated_at.isoformat(),
+            }
+        )
+        self.drain()
+        self.assertEqual(len(self.calls), 4)
+        self.assertIn("Corrected line\n42", self.calls[-1]["messages"][-1]["content"])
+        self.assertNotIn("2+2=\n5", self.calls[-1]["messages"][-1]["content"])
+        untouched.refresh_from_db()
+        self.assertEqual(before, untouched.updated_at)
+        full = self.enqueue(options={"regrade": True})
+        self.assertNotIn("pdf_key", full.input_snapshot)
+        self.assertNotIn("map", full.steps.values_list("key", flat=True))
+        self.drain()
+        full.refresh_from_db()
+        self.assertEqual(full.state, "succeeded", full.error_message)
+        self.assertEqual(len(self.calls), 6)
+        self.assertIn("Corrected line\n42", self.calls[-2]["messages"][-1]["content"])
+        self.assertTrue(
+            all(isinstance(call["messages"][-1]["content"], str) for call in self.calls[1:])
+        )
 
     @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
     def test_submission_pdf_only_goes_to_mapping_and_replacement_blocks_publication(self):
@@ -786,12 +855,15 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             final_score=4,
             final_feedback="Teacher total",
         )
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
+        )
         job = self.enqueue(options={"regrade": True})
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, "needs_attention")
         self.assertEqual(GradingResult.objects.get().final_score, 4)
-        self.assertEqual(job.completed_steps, 2)
+        self.assertEqual(job.completed_steps, 1)
 
     def test_deleted_assignment_supersedes_saved_result_without_publishing(self):
         job = self.enqueue("reference_answers", options={"replace_existing": True})

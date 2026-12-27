@@ -95,6 +95,8 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                 {
                     "part_key": "Q1",
                     "extracted_answer_text": self.submission.raw_response_text,
+                    "extraction_status": "readable",
+                    "extraction_reason": None,
                     "mapping_confidence": 0.95,
                 }
             ]
@@ -256,7 +258,9 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
     @patch("apps.grading.services.grading_pipeline.grade_question_part")
     def test_missing_answer_has_zero_and_feedback_for_every_criterion(self, grade):
         with self.mapping():
-            self.ai_outputs["answer_mapping"]["answers"][0]["extracted_answer_text"] = ""
+            self.ai_outputs["answer_mapping"]["answers"][0].update(
+                extracted_answer_text="", extraction_status="blank"
+            )
             self.run_submission_job(self.submission)
         result = GradingResult.objects.get(submission=self.submission)
         self.assertEqual(len(result.criterion_results), 2)
@@ -264,6 +268,154 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.assertEqual(row["ai_score"], "0")
             self.assertIn("No answer", row["ai_feedback"])
         grade.assert_not_called()
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_partial_work_reaches_grader_and_review_flags_clear_independently(self, grade):
+        grade.return_value = self.grade()
+        grade.return_value.needs_review = True
+        with self.mapping():
+            self.ai_outputs["answer_mapping"]["answers"][0].update(
+                extracted_answer_text="Value\n42\nx=8",
+                extraction_status="partial",
+                extraction_reason="Cannot read the final exponent on page 2.",
+            )
+            self.run_submission_job(self.submission)
+        self.assertEqual(grade.call_args.args[3], "Value\n42\nx=8")
+        response = self.client.get(self.url)
+        self.assertTrue(response.data["grading_results"][0]["needs_review"])
+        self.assertEqual(response.data["answer_parts"][0]["extraction_status"], "partial")
+        self.assertEqual(
+            self.client.post(reverse("submission-finalize", args=[self.submission.pk])).status_code,
+            400,
+        )
+        payload = self.review_payload()
+        payload["needs_review"] = False
+        self.assertEqual(self.client.patch(self.url, payload, format="json").status_code, 200)
+        saved = self.client.get(self.url).data
+        self.assertFalse(saved["grading_results"][0]["needs_review"])
+        self.assertIn("exponent", saved["answer_parts"][0]["extraction_reason"])
+        self.assertEqual(
+            self.client.post(reverse("submission-finalize", args=[self.submission.pk])).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("assignment-export-csv", args=[self.assignment.id])
+            ).status_code,
+            200,
+        )
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_unreadable_work_keeps_extraction_reason_with_existing_zero_policy(self, grade):
+        with self.mapping():
+            self.ai_outputs["answer_mapping"]["answers"][0].update(
+                extracted_answer_text="",
+                extraction_status="unreadable",
+                extraction_reason="Page 1 contains only a diagram.",
+            )
+            self.run_submission_job(self.submission)
+        item = self.client.get(self.url).data["answer_parts"][0]
+        self.assertEqual(item["extraction_status"], "unreadable")
+        self.assertIn("diagram", item["extraction_reason"])
+        self.assertEqual(GradingResult.objects.get().final_score, 0)
+        self.assertFalse(GradingResult.objects.get().needs_review)
+        grade.assert_not_called()
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_invalid_mapping_rejected_before_scoring(self, grade):
+        for kind in (
+            "missing",
+            "duplicate",
+            "foreign",
+            "missing_text",
+            "inconsistent",
+            "missing_reason",
+        ):
+            with self.subTest(kind=kind), self.mapping():
+                rows = self.ai_outputs["answer_mapping"]["answers"]
+                if kind == "missing":
+                    rows.clear()
+                elif kind == "duplicate":
+                    rows.append(rows[0].copy())
+                elif kind == "foreign":
+                    rows[0]["part_key"] = "unknown"
+                elif kind == "missing_text":
+                    del rows[0]["extracted_answer_text"]
+                elif kind == "inconsistent":
+                    rows[0]["extraction_status"] = "blank"
+                else:
+                    rows[0]["extraction_status"] = "partial"
+                job = self.run_submission_job(self.submission)
+                self.assertEqual(job.state, "failed")
+                self.assertFalse(GradingResult.objects.exists())
+                grade.assert_not_called()
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_edit_replaces_answer_and_requires_current_version(self, grade):
+        grade.return_value = self.grade()
+        with self.mapping():
+            self.run_submission_job(self.submission)
+        mapped = self.client.get(self.url).data["answer_parts"][0]
+        route = reverse("mapped-answer-edit", args=[self.submission.id, self.question.pk])
+        payload = {"updated_at": mapped["updated_at"], "answer_text": "Working\n42"}
+        response = self.client.patch(route, payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["answer_text"], "Working\n42")
+        self.assertNotIn("extracted_answer_text", response.data)
+        self.assertNotIn("teacher_correction", response.data)
+        self.assertEqual(self.client.patch(route, payload, format="json").status_code, 409)
+        self.assertEqual(grade.call_count, 1)
+        self.assertEqual(AIJob.objects.count(), 1)
+        endpoint = reverse("submission-grade", args=[self.submission.pk])
+        options = {
+            "regrade": True,
+            "question_part_id": self.question.pk,
+            "answer_updated_at": mapped["updated_at"],
+        }
+        self.assertEqual(self.client.post(endpoint, options, format="json").status_code, 400)
+        options["answer_updated_at"] = response.data["updated_at"]
+        self.ai_provider.reset_mock()
+        grade.return_value = self.grade((2, 3))
+        queued = self.client.post(endpoint, options, format="json")
+        self.assertEqual(queued.status_code, 202, queued.data)
+        job = AIJob.objects.get(pk=queued.data["id"])
+        self.assertEqual(
+            list(job.steps.values_list("key", flat=True)), [f"grade:{self.question.pk}"]
+        )
+        self.assertEqual(
+            self.client.patch(
+                route,
+                {"updated_at": response.data["updated_at"], "answer_text": "Late edit"},
+                format="json",
+            ).status_code,
+            400,
+        )
+        self.drain_jobs()
+        self.ai_provider.assert_not_called()
+        self.assertEqual(grade.call_count, 2)
+        self.assertEqual(grade.call_args.args[3], "Working\n42")
+        saved = self.client.get(self.url).data["answer_parts"][0]
+        self.assertEqual(saved, response.data)
+        self.assertEqual(GradingResult.objects.get().final_score, Decimal("5.00"))
+
+    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    def test_clearing_mapped_work_stays_empty_across_whole_regrade(self, grade):
+        grade.return_value = self.grade()
+        with self.mapping():
+            self.run_submission_job(self.submission)
+        mapped = self.client.get(self.url).data["answer_parts"][0]
+        route = reverse("mapped-answer-edit", args=[self.submission.pk, self.question.pk])
+        edited = self.client.patch(
+            route, {"answer_text": "", "updated_at": mapped["updated_at"]}, format="json"
+        )
+        self.assertEqual(edited.status_code, 200, edited.data)
+        self.ai_provider.reset_mock()
+        grade.reset_mock()
+        self.run_submission_job(self.submission, regrade=True)
+        grade.assert_not_called()
+        self.ai_provider.assert_not_called()
+        self.assertEqual(self.client.get(self.url).data["answer_parts"][0]["answer_text"], "")
+        self.assertEqual(GradingResult.objects.get().final_score, 0)
 
     def test_legacy_aggregate_is_not_fabricated_into_criterion_marks(self):
         GradingResult.objects.create(

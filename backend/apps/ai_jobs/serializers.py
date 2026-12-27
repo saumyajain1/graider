@@ -1,3 +1,5 @@
+from datetime import timezone
+
 from rest_framework import serializers
 
 from .models import AIJob, AIJobAttempt, JobState
@@ -15,6 +17,25 @@ class JobRetrySerializer(serializers.Serializer):
 
 class GradingJobRequestSerializer(serializers.Serializer):
     regrade = serializers.BooleanField(default=False)
+
+
+class SubmissionGradeRequestSerializer(GradingJobRequestSerializer):
+    question_part_id = serializers.IntegerField(min_value=1, required=False)
+    answer_updated_at = serializers.DateTimeField(required=False)
+
+    def validate(self, attrs):
+        target = attrs.get("question_part_id")
+        if target and (not attrs["regrade"] or "answer_updated_at" not in attrs):
+            raise serializers.ValidationError(
+                "Confirm regrading the saved transcription for this question."
+            )
+        if "answer_updated_at" in attrs:
+            if not target:
+                raise serializers.ValidationError("Choose the question to regrade.")
+            attrs["answer_updated_at"] = (
+                attrs["answer_updated_at"].astimezone(timezone.utc).isoformat()
+            )
+        return attrs
 
 
 class JobSummarySerializer(serializers.ModelSerializer):
