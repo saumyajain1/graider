@@ -72,10 +72,10 @@ class ReviewCompletionTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
         second.delete()
         result = self.submission.grading_results.get()
-        result.criterion_results[0]["final_score"] = "NaN"
+        result.criterion_results[0]["score"] = "NaN"
         result.save()
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
-        result.criterion_results[0]["final_score"] = "10.00"
+        result.criterion_results[0]["score"] = "10.00"
         result.save()
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
 

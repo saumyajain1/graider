@@ -32,25 +32,32 @@ function graded() {
     {
       question_part_id: 3,
       max_score: '5.00',
-      final_feedback: 'Feedback',
-      ai_score: '0.00',
-      final_score: '0.00',
+      feedback: 'Feedback',
+      score: '0.00',
       criterion_results: [
         {
           criterion_id: 4,
           title: 'Accuracy',
           description: 'Correct answer',
           max_points: '5.00',
-          ai_score: '0.00',
-          final_score: '0.00',
-          ai_feedback: 'No correct answer',
-          final_feedback: 'No correct answer',
+          score: '0.00',
+          feedback: 'No correct answer',
         },
       ],
     },
   ]
   return data
 }
+
+test('accepts cleared feedback and incomplete scores on the current grade', () => {
+  const data = graded()
+  const grade = data.grading_results[0]
+  grade.feedback = ''
+  grade.criterion_results[0].feedback = ''
+  grade.score = null
+  grade.criterion_results[0].score = null
+  assert.equal(isSubmissionGrading(data), true)
+})
 
 test('accepts ungraded review data and explicit zero criterion grades', () => {
   assert.equal(isSubmissionGrading(ungraded()), true)
@@ -75,7 +82,7 @@ test('rejects malformed nested rubric and result arrays', () => {
 
 test('rejects invalid score types that would crash editor formatting', () => {
   const data = graded()
-  data.grading_results[0].criterion_results[0].final_score = 2
+  data.grading_results[0].criterion_results[0].score = 2
   assert.equal(isSubmissionGrading(data), false)
 })
 

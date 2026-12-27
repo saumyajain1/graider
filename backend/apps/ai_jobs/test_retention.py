@@ -59,10 +59,9 @@ class RetentionTests(JobFixtures, TestCase):
         result = GradingResult.objects.create(
             submission=self.submission,
             question_part=self.question,
-            ai_score=4,
-            final_score=4,
+            score=4,
             max_score=5,
-            criterion_results=[{"final_score": "4"}],
+            criterion_results=[{"score": "4"}],
         )
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -91,7 +90,7 @@ class RetentionTests(JobFixtures, TestCase):
         self.assertFalse(AIJobTarget.objects.exists())
         result.refresh_from_db()
         usage.refresh_from_db()
-        self.assertEqual(result.final_score, 4)
+        self.assertEqual(result.score, 4)
         self.assertEqual(usage.reserved_tokens, 500)
         self.assertEqual(usage.status, "uncertain")
         self.assertTrue(ReferenceAnswer.objects.filter(question_part=self.question).exists())

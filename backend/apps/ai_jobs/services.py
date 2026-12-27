@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from apps.assignments.models import Assignment
-from apps.grading.models import StudentSubmission
+from apps.grading.models import GradingResult, StudentSubmission
 
 from .models import (
     ACTIVE_STATES,
@@ -92,6 +92,24 @@ def create_job(
     return job
 
 
+def regrade_preview(submissions, question_id=None):
+    ids = sorted(submission.pk for submission in submissions)
+    results = GradingResult.objects.filter(submission_id__in=ids)
+    if question_id:
+        results = results.filter(question_part_id=question_id)
+    versions = [
+        (pk, timestamp.isoformat(), edited)
+        for pk, timestamp, edited in results.order_by("pk").values_list(
+            "pk", "updated_at", "teacher_edited"
+        )
+    ]
+    return {
+        "teacher_count": sum(edited for _, _, edited in versions),
+        "grade_count": len(versions),
+        "version": fingerprint([ids, question_id, versions]),
+    }
+
+
 def enqueue_job(
     *, owner, operation, assignment_id, submission_id=None, options=None, request_key=None
 ):
@@ -102,6 +120,7 @@ def enqueue_job(
     if operation not in AIJob.Operation.values:
         raise ValidationError("Unknown AI operation.")
     options = dict(options or {})
+    confirmed_version = options.pop("grade_version", None)
     allowed = (
         {"question_part_id", "replace_existing"}
         if operation in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC)
@@ -156,6 +175,7 @@ def enqueue_job(
             "assignment_id": assignment_id,
             "submission_id": submission_id,
             "options": options,
+            **({"grade_version": confirmed_version} if confirmed_version else {}),
         }
     )
     with transaction.atomic():
@@ -174,15 +194,17 @@ def enqueue_job(
             raise NotFound()
         submissions = []
         if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
-            queryset = StudentSubmission.objects.filter(assignment=assignment).order_by("id")
+            queryset = StudentSubmission.objects.select_for_update(of=("self",)).filter(assignment=assignment).order_by("id")
             if operation == AIJob.Operation.GRADE:
                 submission = queryset.filter(pk=submission_id).first()
                 if submission is None:
                     raise NotFound()
                 submissions = [submission]
             else:
-                if not options["regrade"]:
-                    queryset = queryset.filter(grading_status__in=("pending", "failed"))
+                if options["regrade"]:
+                    queryset = queryset.exclude(grading_status="finalized").filter(finalized_at__isnull=True)
+                else:
+                    queryset = queryset.filter(grading_status__in=("pending", "failed"), grading_results__isnull=True)
                 # Inspect only limit+1 rows before rejecting an oversized batch.
                 submissions = list(queryset[: settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS + 1])
                 if len(submissions) > settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS:
@@ -205,6 +227,11 @@ def enqueue_job(
                     raise JobConflict("Choose explicit regrading to replace existing grades.")
                 if submission.finalized_at is not None or submission.grading_status == "finalized":
                     raise JobConflict("Reopen this finalized submission before regrading.")
+            preview = regrade_preview(submissions, options.get("question_part_id"))
+            if preview["grade_count"] and not options["regrade"]:
+                raise JobConflict("Choose explicit regrading to replace saved grades.")
+            if confirmed_version is not None and confirmed_version != preview["version"]:
+                raise JobConflict("Grades changed. Review the updated count and confirm again.")
         configuration = None
         recipes = []
         for submission in submissions or [None]:

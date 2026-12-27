@@ -12,7 +12,6 @@ from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED
-from apps.grading.models import GradingResult
 from apps.grading.services.openai_client import LLMConfigurationError, get_reasoning_effort
 from apps.grading.services.submission_workflow import (
     SubmissionNotReadyError,
@@ -27,10 +26,12 @@ OUTPUT_SCHEMA_VERSION = 1
 
 
 def output_schema_version(operation):
-    # Legacy extraction and mapping responses cannot describe uncertainty.
+    # Earlier grading checkpoints contain separate AI and teacher grades.
+    if operation == AIJob.Operation.GRADE:
+        return 3
     return (
         2
-        if operation in (AIJob.Operation.QUESTIONS, AIJob.Operation.GRADE)
+        if operation == AIJob.Operation.QUESTIONS
         else OUTPUT_SCHEMA_VERSION
     )
 
@@ -221,7 +222,8 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
             # A publication guard for edits to prior grades while regrading is in progress.
             "published_results": [
                 {"id": row.id, "updated_at": row.updated_at.isoformat()}
-                for row in GradingResult.objects.filter(submission=submission).order_by("id")
+                for row in submission.grading_results.order_by("id")
+                if not question_id or row.question_part_id == question_id
             ],
         }
         if saved_answers:

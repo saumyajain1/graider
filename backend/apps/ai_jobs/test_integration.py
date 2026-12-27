@@ -120,7 +120,8 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.submission.save()
         path = f"/api/submissions/{self.submission.id}/grade"
         self.assertEqual(self.client.post(path, {}, format="json").status_code, 409)
-        self.assertEqual(self.client.post(path, {"regrade": True}, format="json").status_code, 202)
+        version = self.client.get(path).data["version"]
+        self.assertEqual(self.client.post(path, {"regrade": True, "grade_version": version}, format="json").status_code, 202)
         self.submission.refresh_from_db()
         self.assertEqual(self.submission.total_score, 4)
         AIJob.objects.all().delete()

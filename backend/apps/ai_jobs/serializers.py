@@ -15,7 +15,14 @@ class JobRetrySerializer(serializers.Serializer):
     confirm_possible_charge = serializers.BooleanField(default=False)
 
 
+class RegradePreviewSerializer(serializers.Serializer):
+    teacher_count = serializers.IntegerField()
+    grade_count = serializers.IntegerField()
+    version = serializers.CharField()
+
+
 class GradingJobRequestSerializer(serializers.Serializer):
+    grade_version = serializers.CharField(max_length=64, required=False)
     regrade = serializers.BooleanField(default=False)
 
 

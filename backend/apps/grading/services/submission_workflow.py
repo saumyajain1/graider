@@ -38,16 +38,12 @@ def calculate_submission_total(submission):
         return None
     for result in results:
         if result.criterion_results and any(
-            row["final_score"] is None for row in result.criterion_results
+            row["score"] is None for row in result.criterion_results
         ):
             return None
-        if result.final_score is None and result.ai_score is None:
+        if result.score is None:
             return None
-        total += (
-            result.final_score
-            if result.final_score is not None
-            else result.ai_score or Decimal("0")
-        )
+        total += result.score
     return total
 
 
@@ -58,10 +54,8 @@ def criterion_snapshots(question):
             "title": criterion.title,
             "description": criterion.description,
             "max_points": str(criterion.max_points),
-            "ai_score": None,
-            "final_score": None,
-            "ai_feedback": "",
-            "final_feedback": "",
+            "score": None,
+            "feedback": "",
         }
         for criterion in question.rubric_criteria.all()
     ]
@@ -84,10 +78,8 @@ def validate_criterion_grades(question, grade):
         ):
             raise LLMGenerationError("AI returned invalid rubric criterion marks or feedback.")
         row.update(
-            ai_score=str(score),
-            final_score=str(score),
-            ai_feedback=item.feedback,
-            final_feedback=item.feedback,
+            score=str(score),
+            feedback=item.feedback,
         )
     return rows
 
@@ -142,11 +134,15 @@ def validate_submission_ready_for_grading(submission):
 
 @transaction.atomic
 def save_grading_review(
-    grading_result, *, final_score, final_feedback, needs_review, criterion_results=None
+    grading_result, *, score, feedback, needs_review, criterion_results=None
 ):
     submission = StudentSubmission.objects.select_for_update().get(pk=grading_result.submission_id)
     if submission.grading_status == StudentSubmission.GradingStatus.GRADING:
         raise SubmissionGradingInProgressError("Wait for grading to finish before editing results.")
+    if grading_result.pk and not submission.grading_results.filter(
+        pk=grading_result.pk, updated_at=grading_result.updated_at
+    ).exists():
+        raise SubmissionGradingInProgressError("Grade changed. Reload before saving.")
     if grading_result.pk is None:
         existing = submission.grading_results.filter(
             question_part_id=grading_result.question_part_id
@@ -157,9 +153,10 @@ def save_grading_review(
             )
     if criterion_results is not None:
         grading_result.criterion_results = criterion_results
-    grading_result.final_score = final_score
-    grading_result.final_feedback = final_feedback
+    grading_result.score = score
+    grading_result.feedback = feedback
     grading_result.needs_review = needs_review
+    grading_result.teacher_edited = True
     grading_result.save()
 
     submission.total_score = calculate_submission_total(submission)
@@ -187,7 +184,7 @@ def finalize_submission(submission):
         result = results[question.pk]
         if result.needs_review:
             raise SubmissionNotReadyError("Clear all review flags before finalizing.")
-        score = result.final_score if result.final_score is not None else result.ai_score
+        score = result.score
         if (
             score is None
             or result.max_score != question.max_marks
@@ -199,7 +196,7 @@ def finalize_submission(submission):
         if result.criterion_results:
             rows = result.criterion_results
             try:
-                totals = [Decimal(str(row["final_score"])) for row in rows]
+                totals = [Decimal(str(row["score"])) for row in rows]
                 maxima = [Decimal(str(row["max_points"])) for row in rows]
                 valid = all(
                     v.is_finite() and m.is_finite() and m > 0 and 0 <= v <= m

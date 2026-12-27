@@ -14,9 +14,10 @@ from apps.ai_jobs.models import ACTIVE_STATES, AIJob
 from apps.ai_jobs.serializers import (
     GradingJobRequestSerializer,
     JobDetailSerializer,
+    RegradePreviewSerializer,
     SubmissionGradeRequestSerializer,
 )
-from apps.ai_jobs.services import lock_coordinator
+from apps.ai_jobs.services import lock_coordinator, regrade_preview
 from apps.assignments.models import Assignment
 from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
@@ -338,7 +339,7 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
-        serializer = StudentSubmissionSerializer(assignment.submissions.all(), many=True)
+        serializer = StudentSubmissionSerializer(assignment.submissions.prefetch_related("grading_results"), many=True)
         return Response(serializer.data)
 
     def post(self, request, assignment_id):
@@ -491,6 +492,18 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
     ),
 )
 class SubmissionGradeView(TeacherScopedArtifactView):
+    @api_schema(request=None, response=RegradePreviewSerializer)
+    def get(self, request, submission_id):
+        submission = self.get_submission(submission_id)
+        question = request.query_params.get("question_part_id")
+        if question is not None:
+            if not question.isdecimal() or len(question) > 18:
+                raise ValidationError("Choose a valid question.")
+            question = get_object_or_404(
+                question_queryset_for_assignment(submission.assignment), pk=question
+            ).pk
+        return Response(regrade_preview([submission], question))
+
     def post(self, request, submission_id):
         submission = self.get_submission(submission_id)
         serializer = SubmissionGradeRequestSerializer(data=request.data)
@@ -514,6 +527,11 @@ class SubmissionGradeView(TeacherScopedArtifactView):
     ),
 )
 class AssignmentGradeAllView(TeacherScopedArtifactView):
+    @api_schema(request=None, response=RegradePreviewSerializer)
+    def get(self, request, assignment_id):
+        assignment = self.get_assignment(assignment_id)
+        return Response(regrade_preview(assignment.submissions.exclude(grading_status="finalized").filter(finalized_at__isnull=True)))
+
     def post(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         serializer = GradingJobRequestSerializer(data=request.data)
@@ -590,6 +608,8 @@ class SubmissionGradingView(TeacherScopedArtifactView):
             data=request.data, context={"grading_result": result}
         )
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data.get("grade_updated_at", result.updated_at) != result.updated_at:
+            return Response({"detail": "The grade changed. Reload before saving."}, status=409)
         try:
             result = save_grading_review(result, **serializer.normalized_data())
         except SubmissionGradingInProgressError as exc:

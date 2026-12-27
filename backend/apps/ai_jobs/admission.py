@@ -13,6 +13,8 @@ def background_response(request, operation, assignment, *, options, submission=N
         raise WorkerUnavailable("AI processing is paused for maintenance. Please try again later.")
     if not notify_worker():
         raise WorkerUnavailable()
+    if options.get("regrade"):
+        options = {"grade_version": "", **options}
     job, _ = enqueue_job(
         owner=request.user,
         operation=operation,

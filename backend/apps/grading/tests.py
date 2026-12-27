@@ -99,7 +99,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             ),
             self.client.patch(
                 reverse("grading-result-detail", args=[other_result.id]),
-                {"final_score": "4"},
+                {"score": "4"},
                 format="json",
             ),
         ):
@@ -108,7 +108,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         other_answer.refresh_from_db()
         other_result.refresh_from_db()
         self.assertEqual(other_answer.answer_text, "Private answer")
-        self.assertIsNone(other_result.final_score)
+        self.assertIsNone(other_result.score)
 
     def test_reference_answer_generation_surfaces_llm_failures(self):
         from .services import LLMGenerationError
@@ -447,18 +447,16 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         result = GradingResult.objects.create(
             submission=submission,
             question_part=self.question,
-            ai_score="3",
-            final_score="3",
+            score="3",
             max_score="5",
-            ai_feedback="AI feedback",
-            final_feedback="AI feedback",
+            feedback="AI feedback",
         )
 
         response = self.client.patch(
             reverse("grading-result-detail", args=[result.id]),
             {
-                "final_score": "4.50",
-                "final_feedback": "Teacher-adjusted feedback.",
+                "score": "4.50",
+                "feedback": "Teacher-adjusted feedback.",
                 "needs_review": False,
             },
             format="json",
@@ -469,8 +467,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         result.refresh_from_db()
         self.assertEqual(str(submission.total_score), "4.50")
         self.assertEqual(submission.grading_status, StudentSubmission.GradingStatus.REVIEWED)
-        self.assertEqual(str(result.final_score), "4.50")
-        self.assertEqual(result.final_feedback, "Teacher-adjusted feedback.")
+        self.assertEqual(str(result.score), "4.50")
+        self.assertEqual(result.feedback, "Teacher-adjusted feedback.")
 
     def test_finalize_and_export_csv(self):
         submission = StudentSubmission.objects.create(
@@ -482,11 +480,9 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         GradingResult.objects.create(
             submission=submission,
             question_part=self.question,
-            ai_score="4",
-            final_score="4.50",
+            score="4.50",
             max_score="5",
-            ai_feedback="AI feedback",
-            final_feedback="Final feedback",
+            feedback="Final feedback",
         )
 
         finalize_response = self.client.post(

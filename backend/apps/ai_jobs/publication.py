@@ -143,59 +143,17 @@ def publish(job):
                     "extraction_reason": data["extraction_reason"],
                 },
             )
-        result, created = GradingResult.objects.get_or_create(
+        maximum = QuestionPart.objects.get(pk=question_id).max_marks
+        result, _ = GradingResult.objects.get_or_create(
             submission=submission,
             question_part_id=question_id,
-            defaults={"max_score": QuestionPart.objects.get(pk=question_id).max_marks},
+            defaults={"max_score": maximum},
         )
-        criteria = [dict(row) for row in data["criteria"]]
-        old = {row["criterion_id"]: row for row in result.criterion_results}
-        for row in criteria:
-            previous = old.get(row["criterion_id"])
-            if previous and previous["max_points"] == row["max_points"]:
-                for field in ("score", "feedback"):
-                    if previous[f"final_{field}"] != previous[f"ai_{field}"]:
-                        row[f"final_{field}"] = previous[f"final_{field}"]
-        current = {row["criterion_id"]: row for row in criteria}
-        for old_id, previous in old.items():
-            overridden = any(
-                previous[f"final_{field}"] != previous[f"ai_{field}"]
-                for field in ("score", "feedback")
-            )
-            if overridden and (
-                old_id not in current or current[old_id]["max_points"] != previous["max_points"]
-            ):
-                from apps.grading.services.openai_client import LLMGenerationError
-
-                raise LLMGenerationError(
-                    "Changed rubric cannot preserve a teacher override automatically."
-                )
-        if (
-            not created
-            and not old
-            and result.final_score is not None
-            and result.final_score != result.ai_score
-        ):
-            from apps.grading.services.openai_client import LLMGenerationError
-
-            raise LLMGenerationError(
-                "Legacy teacher total needs manual review before criterion regrading."
-            )
-        final_feedback = (
-            data["feedback"]
-            if created or result.final_feedback == result.ai_feedback
-            else result.final_feedback
-        )
-        result.ai_score = sum(Decimal(row["ai_score"]) for row in criteria)
-        result.max_score = QuestionPart.objects.get(pk=question_id).max_marks
-        result.final_score = (
-            sum(Decimal(row["final_score"]) for row in criteria)
-            if all(row["final_score"] is not None for row in criteria)
-            else None
-        )
-        result.criterion_results = criteria
-        result.ai_feedback = data["feedback"]
-        result.final_feedback = final_feedback
+        result.max_score = maximum
+        result.criterion_results = data["criteria"]
+        result.score = sum(Decimal(row["score"]) for row in result.criterion_results)
+        result.feedback = data["feedback"]
+        result.teacher_edited = False
         result.reasoning_summary = data["reasoning"]
         result.confidence_score = data["confidence"]
         result.needs_review = data["needs_review"]

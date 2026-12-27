@@ -163,7 +163,7 @@ def execute_recipe(step, service):
         )
         for criterion in criteria:
             criterion.update(
-                ai_score="0", final_score="0", ai_feedback=feedback, final_feedback=feedback
+                score="0", feedback=feedback
             )
     return {
         "question_id": question.id,

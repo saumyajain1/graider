@@ -62,6 +62,6 @@ class SubmissionAnswerPartAdmin(admin.ModelAdmin):
 
 @admin.register(GradingResult)
 class GradingResultAdmin(admin.ModelAdmin):
-    list_display = ("submission", "question_part", "ai_score", "final_score", "needs_review")
-    search_fields = ("submission__student_name", "question_part__part_key", "ai_feedback")
+    list_display = ("submission", "question_part", "score", "teacher_edited", "needs_review")
+    search_fields = ("submission__student_name", "question_part__part_key", "feedback")
     list_filter = ("needs_review",)

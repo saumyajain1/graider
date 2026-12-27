@@ -39,6 +39,8 @@ def supported(job):
 
 
 def set_state(job, state, code="", message=""):
+    if state == JobState.SUPERSEDED and job.operation == AIJob.Operation.GRADE:
+        message = "Review this submission. Its work or grades changed. The newer results were kept."
     job.state, job.error_code, job.error_message = state, code, message
     job.finished_at = None if state in ACTIVE_STATES else timezone.now()
     job.save(update_fields=("state", "error_code", "error_message", "finished_at", "updated_at"))

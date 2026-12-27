@@ -304,10 +304,9 @@ class AdmissionTests(JobFixtures, TestCase):
         result = GradingResult.objects.create(
             submission=self.submission,
             question_part=self.question,
-            ai_score=4,
-            final_score=5,
+            score=5,
             max_score=5,
-            final_feedback="Teacher edit",
+            feedback="Teacher edit",
         )
         self.submission.grading_status = "reviewed"
         self.submission.save()
@@ -320,8 +319,8 @@ class AdmissionTests(JobFixtures, TestCase):
         )
         job = self.enqueue(options={"regrade": True})
         result.refresh_from_db()
-        self.assertEqual(result.final_score, 5)
-        self.assertEqual(result.final_feedback, "Teacher edit")
+        self.assertEqual(result.score, 5)
+        self.assertEqual(result.feedback, "Teacher edit")
         self.assertEqual(job.input_snapshot["submission"]["published_results"][0]["id"], result.id)
 
     def test_database_constraints_protect_targets_step_order_and_progress(self):
@@ -516,18 +515,21 @@ class ControlTests(JobFixtures, TestCase):
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            final_score=3,
-            final_feedback="Original",
+            score=3,
+            feedback="Original",
         )
-        failed = self.fail_job(self.enqueue())
-        result.final_feedback = "Teacher revised this after job admission"
-        result.final_score = 5
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
+        )
+        failed = self.fail_job(self.enqueue(options={"regrade": True}))
+        result.feedback = "Teacher revised this after job admission"
+        result.score = 5
         result.save()
         with self.assertRaises(JobConflict):
             retry_job(owner=self.owner, job_id=failed.id)
         result.refresh_from_db()
-        self.assertEqual(result.final_score, 5)
-        self.assertEqual(result.final_feedback, "Teacher revised this after job admission")
+        self.assertEqual(result.score, 5)
+        self.assertEqual(result.feedback, "Teacher revised this after job admission")
 
     def test_one_stale_batch_child_does_not_strand_another_paused_child(self):
         second = self.make_submission("Student Two")
@@ -712,9 +714,8 @@ class MigrationUpgradeTests(TransactionTestCase):
                 submission=submission,
                 question_part=question,
                 max_score=5,
-                ai_score=3,
-                final_score=4,
-                final_feedback="Existing teacher feedback",
+                score=4,
+                feedback="Existing teacher feedback",
                 criterion_results=[{"title": "Existing criterion"}],
             )
             usage = LLMUsage.objects.create(
@@ -726,8 +727,8 @@ class MigrationUpgradeTests(TransactionTestCase):
             result.refresh_from_db()
             usage.refresh_from_db()
             self.assertEqual(assignment.source_file.name, "existing/file.txt")
-            self.assertEqual(result.final_score, 4)
-            self.assertEqual(result.final_feedback, "Existing teacher feedback")
+            self.assertEqual(result.score, 4)
+            self.assertEqual(result.feedback, "Existing teacher feedback")
             self.assertEqual(result.criterion_results, [{"title": "Existing criterion"}])
             self.assertEqual(usage.total_tokens, 200)
             self.assertTrue(AIJobCoordinator.objects.filter(pk=1).exists())

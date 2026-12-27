@@ -195,8 +195,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            ai_score=0,
-            final_score=None,
+            score=0,
         )
         response = self.client.get(reverse("assignment-export-csv", args=[self.assignment.id]))
         import csv

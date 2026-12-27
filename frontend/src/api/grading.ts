@@ -46,6 +46,7 @@ export type StudentSubmission = {
   response_filename: string | null
   ingestion_notes: string
   upload_source: 'manual' | 'file' | 'csv'
+  has_grades: boolean
   grading_status: 'pending' | 'grading' | 'graded' | 'reviewed' | 'finalized' | 'failed'
   total_score: string | null
   last_error: string
@@ -82,16 +83,11 @@ export type CriterionResult = {
   title: string
   description: string
   max_points: string
-  ai_score: string | null
-  final_score: string | null
-  ai_feedback: string
-  final_feedback: string
+  score: string | null
+  feedback: string
 }
 
-export type CriterionReview = Pick<
-  CriterionResult,
-  'criterion_id' | 'final_score' | 'final_feedback'
->
+export type CriterionReview = Pick<CriterionResult, 'criterion_id' | 'score' | 'feedback'>
 
 export type GradingResult = {
   id: number
@@ -100,11 +96,10 @@ export type GradingResult = {
   source_label: string
   display_label: string
   question_text: string
-  ai_score: string | null
-  final_score: string | null
+  score: string | null
+  teacher_edited: boolean
   max_score: string
-  ai_feedback: string
-  final_feedback: string
+  feedback: string
   criterion_results: CriterionResult[]
   reasoning_summary: string
   confidence_score: string | null
@@ -256,20 +251,31 @@ export function saveCorrection(
   )
 }
 
-export function regradeAnswer(submissionId: number, answer: SubmissionAnswerPart) {
+export function gradePreview(path: string) {
+  return apiRequest<{ teacher_count: number; grade_count: number; version: string }>(path)
+}
+
+export function regradeAnswer(submissionId: number, answer: SubmissionAnswerPart, version: string) {
   return aiAction(`/api/submissions/${submissionId}/grade`, {
     regrade: true,
+    grade_version: version,
     question_part_id: answer.question_part_id,
     answer_updated_at: answer.updated_at,
   })
 }
 
-export function gradeSubmission(submissionId: number, regrade = false) {
-  return aiAction(`/api/submissions/${submissionId}/grade`, { regrade })
+export function gradeSubmission(submissionId: number, version?: string) {
+  return aiAction(`/api/submissions/${submissionId}/grade`, {
+    regrade: Boolean(version),
+    grade_version: version,
+  })
 }
 
-export function gradeAllSubmissions(assignmentId: string, regrade = false) {
-  return aiAction(`/api/assignments/${assignmentId}/grade-all`, { regrade })
+export function gradeAllSubmissions(assignmentId: string, version?: string) {
+  return aiAction(`/api/assignments/${assignmentId}/grade-all`, {
+    regrade: Boolean(version),
+    grade_version: version,
+  })
 }
 
 export async function getSubmissionGrading(submissionId: number) {
@@ -284,8 +290,9 @@ export function saveQuestionReview(
   submissionId: number,
   payload: {
     question_part_id: number
+    grade_updated_at?: string | null
     criterion_results: CriterionReview[]
-    final_feedback: string
+    feedback: string
     needs_review: boolean
   },
 ) {
@@ -298,8 +305,8 @@ export function saveQuestionReview(
 export function updateGradingResult(
   gradingResultId: number,
   payload: {
-    final_score?: string | null
-    final_feedback?: string
+    score?: string | null
+    feedback?: string
     needs_review?: boolean
   },
 ) {

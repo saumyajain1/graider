@@ -10,6 +10,7 @@ import { getApiErrorMessage } from '../api/errors'
 import {
   finalizeSubmission,
   saveCorrection,
+  gradePreview,
   regradeAnswer,
   getSubmissionGrading,
   saveQuestionReview,
@@ -26,7 +27,7 @@ import { formatStatus } from '../lib/format'
 type ReviewPayload = {
   question_part_id: number
   criterion_results: CriterionReview[]
-  final_feedback: string
+  feedback: string
   needs_review: boolean
 }
 
@@ -41,12 +42,14 @@ function MappedAnswerEditor({
   submissionId,
   locked,
   canRegrade,
+  questionLabel,
   refresh,
 }: {
   answer: SubmissionAnswerPart
   submissionId: number
   locked: boolean
   canRegrade: boolean
+  questionLabel: string
   refresh: () => Promise<void>
 }) {
   const jobs = useAIJobs()
@@ -63,7 +66,7 @@ function MappedAnswerEditor({
     },
   })
   const grade = useMutation({
-    mutationFn: () => regradeAnswer(submissionId, answer),
+    mutationFn: (version: string) => regradeAnswer(submissionId, answer, version),
     onSuccess: (job) => {
       jobs.track(job)
     },
@@ -136,13 +139,20 @@ function MappedAnswerEditor({
                 type="button"
                 disabled={busy || drafts.hasChanges}
                 className="rounded-full border border-fuchsia-300 bg-white px-3 py-2 font-semibold text-fuchsia-900 disabled:opacity-50"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      'Regrade just this question using the saved answer? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.',
+                onClick={async () => {
+                  try {
+                    const preview = await gradePreview(
+                      `/api/submissions/${submissionId}/grade?question_part_id=${answer.question_part_id}`,
                     )
-                  )
-                    grade.mutate()
+                    if (
+                      window.confirm(
+                        `Replace the marks and feedback for ${questionLabel}, including teacher edits? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.`,
+                      )
+                    )
+                      grade.mutate(preview.version)
+                  } catch (error) {
+                    window.alert(getApiErrorMessage(error))
+                  }
                 }}
               >
                 Regrade this question with AI
@@ -193,18 +203,16 @@ function ReviewEditor({
         title: criterion.title,
         description: criterion.description,
         max_points: criterion.max_points,
-        ai_score: null,
-        final_score: null,
-        ai_feedback: '',
-        final_feedback: '',
+        score: null,
+        feedback: '',
       }))
   const saved = JSON.stringify({
     rows: criteria.map((row) => ({
       criterion_id: row.criterion_id,
-      final_score: row.final_score,
-      final_feedback: row.final_feedback,
+      score: row.score,
+      feedback: row.feedback,
     })),
-    feedback: gradingResult?.final_feedback ?? '',
+    feedback: gradingResult?.feedback ?? '',
     needsReview: gradingResult?.needs_review ?? false,
   })
   const [draft, setDraft] = useState<{
@@ -219,7 +227,7 @@ function ReviewEditor({
   }, [saved])
   const scores = draft.rows.map((row) =>
     scoreCents(
-      row.final_score,
+      row.score,
       criteria.find((criterion) => criterion.criterion_id === row.criterion_id)?.max_points ?? '0',
     ),
   )
@@ -239,8 +247,9 @@ function ReviewEditor({
     }))
   const payload = {
     question_part_id: question.question_part_id,
+    grade_updated_at: gradingResult?.updated_at ?? null,
     criterion_results: draft.rows,
-    final_feedback: draft.feedback,
+    feedback: draft.feedback,
     needs_review: draft.needsReview,
   }
   const validate = () => {
@@ -251,9 +260,9 @@ function ReviewEditor({
     if (
       draft.rows.some(
         (row) =>
-          row.final_score !== null &&
+          row.score !== null &&
           scoreCents(
-            row.final_score,
+            row.score,
             criteria.find((criterion) => criterion.criterion_id === row.criterion_id)!.max_points,
           ) === null,
       )
@@ -329,6 +338,7 @@ function ReviewEditor({
               answer={answerPart}
               submissionId={submissionId}
               locked={isBusy || finalized}
+              questionLabel={question.display_label}
               canRegrade={Boolean(gradingResult) && validSetup}
               refresh={refresh}
             />
@@ -345,19 +355,12 @@ function ReviewEditor({
           </p>
         </details>
       </div>
-      {gradingResult?.ai_score !== null && gradingResult?.ai_score !== undefined ? (
+      {gradingResult?.teacher_edited && (
+        <p className="mt-4 text-sm font-medium text-slate-700">Edited by teacher</p>
+      )}
+      {gradingResult?.confidence_score != null ? (
         <p className="mt-4 text-sm text-slate-600">
-          AI question total: {gradingResult.ai_score}
-          {Number(gradingResult.max_score) > 0
-            ? ` / ${gradingResult.max_score}`
-            : ' marks · total not set'}{' '}
-          · Confidence: {gradingResult.confidence_score ?? 'n/a'}
-        </p>
-      ) : null}
-      {gradingResult && !gradingResult.criterion_results.length ? (
-        <p className="mt-3 text-sm text-amber-800">
-          This earlier result has no rubric breakdown. Regrade with AI or enter criterion marks
-          below; existing totals remain saved until you save a new breakdown.
+          AI confidence: {gradingResult.confidence_score}
         </p>
       ) : null}
       {!validSetup ? (
@@ -383,14 +386,6 @@ function ReviewEditor({
                 <span className="font-normal text-slate-500">· {criterion.max_points} marks</span>
               </h3>
               <p className="mt-1 text-sm leading-6 text-slate-600">{criterion.description}</p>
-              {criterion.ai_score !== null ? (
-                <div className="mt-3 rounded-lg bg-fuchsia-50 px-3 py-2 text-sm text-fuchsia-900">
-                  <p className="font-medium">
-                    AI score: {criterion.ai_score} / {criterion.max_points}
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap">{criterion.ai_feedback}</p>
-                </div>
-              ) : null}
               <div className="mt-3 grid gap-4 md:grid-cols-[10rem_1fr]">
                 <label className="block text-sm font-medium text-slate-700">
                   Score for {criterion.title}
@@ -399,9 +394,9 @@ function ReviewEditor({
                     min="0"
                     max={criterion.max_points}
                     step="0.01"
-                    value={row.final_score ?? ''}
+                    value={row.score ?? ''}
                     onChange={(event) =>
-                      editRow(criterion.criterion_id, { final_score: event.target.value || null })
+                      editRow(criterion.criterion_id, { score: event.target.value || null })
                     }
                     className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
                   />
@@ -410,9 +405,9 @@ function ReviewEditor({
                   Feedback for {criterion.title}
                   <textarea
                     rows={3}
-                    value={row.final_feedback}
+                    value={row.feedback}
                     onChange={(event) =>
-                      editRow(criterion.criterion_id, { final_feedback: event.target.value })
+                      editRow(criterion.criterion_id, { feedback: event.target.value })
                     }
                     className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
                   />
@@ -462,12 +457,9 @@ function ReviewEditor({
           </button>
         </div>
       </fieldset>
-      {gradingResult?.ai_feedback ? (
+      {gradingResult?.reasoning_summary ? (
         <details className="mt-4 text-sm text-slate-600">
-          <summary className="cursor-pointer font-medium">
-            AI overall feedback and reasoning
-          </summary>
-          <p className="mt-2 whitespace-pre-wrap">{gradingResult.ai_feedback}</p>
+          <summary className="cursor-pointer font-medium">AI grading reasoning</summary>
           <p className="mt-2 whitespace-pre-wrap">{gradingResult.reasoning_summary}</p>
         </details>
       ) : null}
@@ -591,7 +583,7 @@ export function SubmissionReviewPage() {
           </p>
           <h1 className="mt-3 section-title">{submission.student_name}</h1>
           <p className="mt-3 text-sm leading-6 text-slate-600">
-            Review AI grades or enter marks manually. Edit scores and feedback for each rubric
+            Review saved grades or enter marks manually. Edit scores and feedback for each rubric
             criterion, save your changes, and finalize when the result is ready to export.
           </p>
 
@@ -716,12 +708,7 @@ export function SubmissionReviewPage() {
             gradingResult={grading.grading_results.find(
               (result) => result.question_part_id === question.question_part_id,
             )}
-            isBusy={
-              drafts.isSaving ||
-              updateMutation.isPending ||
-              finalizeMutation.isPending ||
-              submission.grading_status === 'grading'
-            }
+            isBusy={drafts.isSaving || updateMutation.isPending || finalizeMutation.isPending}
             submissionId={submission.id}
             finalized={submission.grading_status === 'finalized'}
             refresh={refreshReviewData}

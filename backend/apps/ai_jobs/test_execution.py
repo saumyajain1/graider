@@ -148,8 +148,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(GradingResult.objects.exists())
         self.assertIsNone(claim_next())
         result = GradingResult.objects.get()
-        self.assertEqual(result.ai_score, 3)
-        self.assertEqual(result.final_score, 3)
+        self.assertEqual(result.score, 3)
         self.assertEqual(len(result.criterion_results), 2)
         prompt = self.calls[-1]["messages"][-1]["content"]
         for text in ("Reference answer:", "Method", "Answer", "Use x=2.", "2+2=4"):
@@ -559,28 +558,64 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(GradingResult.objects.exists())
         self.assertFalse(job.targets.filter(active=True).exists())
 
-    def test_teacher_criterion_overrides_and_feedback_survive_regrading(self):
+    def test_newer_edit_in_one_batch_child_does_not_block_another_student(self):
+        other = self.make_submission("Other student")
+        self.enqueue("grade_batch")
+        self.drain()
+        result = GradingResult.objects.get(submission=self.submission)
+        parent = self.enqueue("grade_batch", options={"regrade": True})
+        result.feedback = "Updated by teacher"
+        result.save()
+        self.drain()
+        children = dict(parent.children.values_list("submission_id", "state"))
+        self.assertEqual(children[self.submission.pk], "superseded")
+        self.assertEqual(children[other.pk], "succeeded")
+        result.refresh_from_db()
+        self.assertEqual(result.feedback, "Updated by teacher")
+
+    def test_teacher_edit_during_regrade_blocks_publication(self):
+        self.enqueue()
+        self.drain()
+        result = GradingResult.objects.get()
+        job = self.enqueue(options={"regrade": True})
+
+        def teacher_save(_):
+            result.feedback = "Saved during grading"
+            result.teacher_edited = True
+            result.save()
+
+        self.callback = teacher_save
+        self.drain()
+        job.refresh_from_db()
+        result.refresh_from_db()
+        self.assertEqual(job.state, "superseded")
+        self.assertIn("Review", job.error_message)
+        self.assertEqual(result.feedback, "Saved during grading")
+        self.assertTrue(result.teacher_edited)
+
+    def test_regrading_replaces_teacher_marks_and_feedback(self):
         self.enqueue()
         self.drain()
         result = GradingResult.objects.get()
         rows = result.criterion_results
-        rows[0]["final_score"], rows[0]["final_feedback"] = "3", "Teacher explanation"
-        result.final_score, result.final_feedback, result.criterion_results = (
+        rows[0]["score"], rows[0]["feedback"] = "3", "Teacher explanation"
+        result.score, result.feedback, result.criterion_results = (
             4,
             "Teacher overall",
             rows,
         )
         # Older published results may still contain an outdated denominator.
+        result.teacher_edited = True
         result.max_score = 0
         result.save()
         self.enqueue(options={"regrade": True})
         self.drain()
         result.refresh_from_db()
-        self.assertEqual(result.ai_score, 3)
-        self.assertEqual(result.final_score, 4)
+        self.assertEqual(result.score, 3)
         self.assertEqual(result.max_score, self.question.max_marks)
-        self.assertEqual(result.final_feedback, "Teacher overall")
-        self.assertEqual(result.criterion_results[0]["final_feedback"], "Teacher explanation")
+        self.assertEqual(result.feedback, "Overall feedback")
+        self.assertEqual(result.criterion_results[0]["feedback"], "Evidence-based deduction")
+        self.assertFalse(result.teacher_edited)
 
     @override_settings(GRAIDER_AI_STUDENT_CONCURRENCY=1)
     def test_student_result_publishes_while_next_student_is_unfinished(self):
@@ -846,14 +881,13 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         parent.refresh_from_db()
         self.assertNotIn(parent.state, ("queued", "running", "retry_wait"))
 
-    def test_regrade_does_not_erase_legacy_teacher_total(self):
+    def test_explicit_regrade_replaces_legacy_teacher_total(self):
         GradingResult.objects.create(
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            ai_score=2,
-            final_score=4,
-            final_feedback="Teacher total",
+            score=4,
+            feedback="Teacher total",
         )
         SubmissionAnswerPart.objects.create(
             submission=self.submission, question_part=self.question, answer_text="4"
@@ -861,8 +895,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         job = self.enqueue(options={"regrade": True})
         self.drain()
         job.refresh_from_db()
-        self.assertEqual(job.state, "needs_attention")
-        self.assertEqual(GradingResult.objects.get().final_score, 4)
+        self.assertEqual(job.state, "succeeded")
+        self.assertEqual(GradingResult.objects.get().score, 3)
         self.assertEqual(job.completed_steps, 1)
 
     def test_deleted_assignment_supersedes_saved_result_without_publishing(self):

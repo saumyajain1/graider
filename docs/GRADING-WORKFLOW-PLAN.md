@@ -10,9 +10,12 @@ Diagrams, standalone photo uploads, and embedded document viewers are out of sco
 
 Every editable output has one current value. AI supplies the initial draft. Each successful teacher save replaces the edited value, including zero, blank text, or cleared feedback. Ordinary saves never call AI. Explicit regeneration or regrading replaces the selected output only after successful publication. Never display, restore, export, or send an older AI value when the current field is blank. Keep source documents, uncertainty reasons, teacher approval, grading flags, and provenance separate. Temporary recovery records must never become a second editable version. Discard redundant provider outputs and extraction checkpoints once publication succeeds.
 
-**Audit and verification.** Assignment questions and context, reference answers and rubric criteria already edit a single saved value. In step 3, remove the parallel correction field for mapped student answers. In step 4, consolidate the existing AI and final question and criterion marks and feedback, including legacy results. Check every workflow through save, reload, downstream prompts, replacement, retry and export where applicable. In step 8, render the same saved string the teacher edits. Preserve only the current source for each editable value. Step 9 covers remaining job records, including failed or interrupted work.
+**Audit and verification.** Assignment questions and context, reference answers and rubric criteria already edit a single saved value. In step 3, remove the parallel correction field for mapped student answers. In step 4, consolidate the existing AI and final question and criterion marks and feedback. Check every workflow through save, reload, downstream prompts, replacement, retry and export where applicable. In step 8, render the same saved string the teacher edits. Preserve only the current source for each editable value. Step 9 covers remaining job records, including failed or interrupted work.
 
 ## Execution rules
+
+- Use plain language when asking the project owner a question. Start with what the teacher will see or what could happen to a student's marks. Give a short example with real numbers when it helps. Explain any unfamiliar term before using it. State the choice, what each option changes, and your recommendation. Use "grade the class" for grading multiple students at once.
+- Only support the latest database schema and API. There are no real users yet. Production records are disposable test data. Migrations may change or discard those records when needed. Skip compatibility code for older schemas and avoid asking how to preserve test records. Continue using disposable databases for verification.
 
 - Each numbered step is one commit-sized change. After every step, leave your changes unstaged and uncommitted for review. Stop and wait for approval before continuing. Never commit automatically. Preserve unrelated edits.
 - Before each step, look for ambiguous requirements and missing details. Check the existing code and docs first. If the choice could materially affect grades, privacy, cost, or irreversible changes, ask the user a focused question before proceeding with that decision. For small, reversible choices, state your assumption and why it makes sense, then proceed.
@@ -65,7 +68,7 @@ Grade each mapped answer separately using whatever work is available, including 
 - A partially legible answer retains its readable work and a specific flag reason. The grader receives that work.
 - A submission extraction flag alone never pauses grading, changes scoring rules, blocks finalization, or restricts export. No teacher acknowledgement is required.
 - Both badges can appear together. Clearing a grading flag leaves the extraction badge intact. Only unresolved grading flags retain the existing review requirement for finalization.
-- Teachers edit only the answer mapped to a specific question. Saving replaces its text and never calls AI. Regrading that question scores only its saved answer. All regrades, including roster and whole-submission actions, use saved answers without mapping again or sending the PDF. If the saved mapping is incomplete, explain the missing items before dispatch. A PDF goes to OpenAI only for initial extraction and mapping. Disclose this at the grading controls.
+- Teachers edit only the answer mapped to a specific question. Saving replaces its text and never calls AI. Regrading that question scores only its saved answer. All regrades, including whole-class and individual student actions, use saved answers without mapping again or sending the PDF. If the saved mapping is incomplete, explain the missing items before dispatch. A PDF goes to OpenAI only for initial extraction and mapping. Disclose this at the grading controls.
 
 ### 4. Use one shared set of marks and feedback
 
@@ -75,16 +78,16 @@ Give each criterion one score and one feedback field, and each question one calc
 
 Use last write wins. Teacher saves replace the fields they edit. A successful AI regrade replaces all scores and feedback in its scope when the complete result is published. Track who last saved each question's marks or feedback without storing a second grade. Count a question once even when the teacher edited several criteria.
 
-Before a single-question regrade, identify the question and explain that its marks and feedback, including teacher edits, will be replaced. Before a whole-submission or roster regrade, show the number of teacher-edited question grades in scope. Recheck the preview at dispatch. If the affected grades changed, refresh the count and require fresh confirmation.
+Before a single-question regrade, identify the question and explain that its marks and feedback, including teacher edits, will be replaced. Before a whole-submission or class regrade, show the number of teacher-edited question grades in scope. Recheck the preview at dispatch. If the affected grades changed, refresh the count and require fresh confirmation.
 
 Allow teachers to save during a running regrade. Check the saved grade versions under lock before publishing. When a teacher saves a newer edit, keep it and flag the affected regrade for review with a clear explanation. Keep that student's previous results intact and allow other students in a batch to finish. A retry must respect the newer edit.
 
 **Completion criteria**
 
-- Review and CSV show the same current marks and feedback. Clearing feedback keeps it empty. When migrating existing grades, preserve blank question and criterion feedback even when older AI feedback exists. Editing feedback alone leaves marks unchanged.
+- Review and CSV show the same current marks and feedback. Clearing feedback keeps it empty. Keep zero marks and blank feedback at every level. Leave missing marks blank. Never fill them from an earlier AI response. Editing feedback alone leaves marks unchanged.
 - A focused test starts with an AI grade of 5/5, saves a teacher change to 4/5 and edited feedback, then regrades to 3/5 with new feedback. Both review and export show 3/5 and the new feedback. A later teacher save replaces those values.
 - Single-question regrades replace only that question. Full regrades replace all questions for each successfully graded student. Failed, cancelled, or superseded work preserves the previously published results.
-- Verify the confirmation scope and teacher-edited count for one question, a whole submission and a roster. Cancel before dispatch, change a grade before confirmation, and save during grading. Verify the newer edit survives, the teacher sees which regrade needs review, and other students can finish.
+- Verify the confirmation scope and teacher-edited count for one question, a whole submission and a class. Cancel before dispatch, change a grade before confirmation, and save during grading. Verify the newer edit survives, the teacher sees which regrade needs review, and other students can finish.
 
 ### 5. Flag grades based on outdated inputs
 
@@ -148,20 +151,20 @@ Check whether adding, editing, deleting, or regenerating criteria would affect s
 - Editing criterion points never rescales other criteria, question maxima, awarded scores, or submission totals. Keep the rubric used for each published grade available for review, even if a criterion is deleted.
 - Preserve existing rubric-total checks for new grading. Stale grades remain reviewable and exportable. Only an explicit regrade or teacher edit replaces saved marks or feedback.
 
-### 7. Merge the submission queue and review roster into one Submissions page
+### 7. Merge the submission queue and student review list into one Submissions page
 
-Make **Submissions** the single assignment roster. Move review progress and CSV export onto the existing submissions page. Put **Add submissions**, **Grade all**, and **Export CSV** above the table. Collapse manual entry, file uploads, CSV imports, and import history under **Add submissions**. Reuse `SubmissionTable`, live job progress, error messages, grading eligibility checks, and regrade confirmations. Return per-student flag counts using aggregate queries in the roster API.
+Make **Submissions** the single assignment submission list. Move review progress and CSV export onto the existing submissions page. Put **Add submissions**, **Grade all**, and **Export CSV** above the table. Collapse manual entry, file uploads, CSV imports, and import history under **Add submissions**. Reuse `SubmissionTable`, live job progress, error messages, grading eligibility checks, and regrade confirmations. Return per-student flag counts using aggregate queries in the submissions API.
 
-Keep the individual student review page for inspecting answers, editing mapped answers, editing marks and feedback, and finalizing. Replace the two back links with **Back to submissions**. Update dashboard links, workflow navigation, and page titles to point to the combined roster.
+Keep the individual student review page for inspecting answers, editing mapped answers, editing marks and feedback, and finalizing. Replace the two back links with **Back to submissions**. Update dashboard links, workflow navigation, and page titles to point to the combined student list.
 
-Give the roster GET endpoint a dedicated summary serializer and frontend type. Select only the fields needed for identification, scores, status, source, dates, actions, and flag counts. Keep full answers and original file links on the teacher-scoped detail and review endpoints. Update the OpenAPI response schema.
+Give the submissions GET endpoint a dedicated summary serializer and frontend type. Select only the fields needed for identification, scores, status, source, dates, actions, and flag counts. Keep full answers and original file links on the teacher-scoped detail and review endpoints. Update the OpenAPI response schema.
 
 **Completion criteria**
 
-- One responsive roster supports intake, progress tracking, Grade, Regrade, Review, and assignment-wide CSV export. Clearly label export scope when the roster is filtered.
-- A roster API test with a distinctive student response verifies that the list omits `raw_response_text`, answer excerpts, and file links. The owning teacher can still read the response in individual review. Another teacher cannot access either view.
+- One responsive table supports intake, progress tracking, Grade, Regrade, Review, and assignment-wide CSV export. Clearly label export scope when the student list is filtered.
+- A submissions API test with a distinctive student response verifies that the list omits `raw_response_text`, answer excerpts, and file links. The owning teacher can still read the response in individual review. Another teacher cannot access either view.
 - Redirect the old assignment-level `/review` route to `/submissions`. Existing `/review/:submissionId` links still open individual student review.
-- Returning from student review via the back link or browser Back restores that assignment’s search, filters, sort order, and scroll position. Verify this with a filtered, sorted roster after a review save.
+- Returning from student review via the back link or browser Back restores that assignment’s search, filters, sort order, and scroll position. Verify this with a filtered, sorted student list after a review save.
 - Sort both ways by student name, student number, numeric grade, displayed status, upload source, submission date, and each of the **Extraction**, **Grading**, and **Stale** counts. Show highest counts first on initial flag sort. Keep missing grades last, distinguish zero from ungraded, and break ties by name and ID.
 - Combine name or number search with status, upload source, grade range or ungraded, submission date range, and flag filters. Support any flag, no flags, or selected flag types. Show the matching count and a Reset button.
 - One question can count toward all three flag types independently. Include deletion notices in the stale count even after the question is gone. Refresh counts and statuses after review saves, job updates, and relevant assignment changes while preserving active filters and sorting.
@@ -200,5 +203,5 @@ Exercise a synthetic assignment and submissions through review, finalization, CS
 
 - A synthetic workflow proves that a flagged assignment question blocks progression until approval and a flagged submission answer proceeds through grading, finalization, and export.
 - Verify the generic warnings, proportional changes to question marks, independent rubric edits, and consistent review and CSV totals after deletion. Document when teachers will see each warning and which grades change.
-- Verify through the API that the roster omits student response content and assignment deletion removes associated uploads and AI job data while preserving usage accounting.
+- Verify through the API that the student list omits student response content and assignment deletion removes associated uploads and AI job data while preserving usage accounting.
 - Documentation explains how teacher saves and regrades replace marks and feedback, the three flag types, sorting, teacher approval, math editing, supported inputs, both upload settings, file retention, and any unmeasured accuracy or performance limits.
