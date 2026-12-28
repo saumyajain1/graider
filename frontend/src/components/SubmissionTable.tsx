@@ -353,7 +353,9 @@ export function SubmissionTable({
                     </p>
                   )}
                   {row.job?.error_message && (
-                    <p className="mt-2 max-w-52 break-words text-xs text-rose-700">{row.job.error_message}</p>
+                    <p className="mt-2 max-w-52 break-words text-xs text-rose-700">
+                      {row.job.error_message}
+                    </p>
                   )}
                 </td>
                 <td className="px-3 py-4 text-slate-600">{sourceNames[row.upload_source]}</td>

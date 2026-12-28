@@ -640,8 +640,12 @@ export function AssignmentSubmissionsPage() {
                     />
                   </div>
                 ) : null}
-                {importsQuery.isLoading && <p role="status" className="mt-3 text-sm">Loading import history…</p>}
-              {(importsQuery.data?.length ?? 0) > 0 ? (
+                {importsQuery.isLoading && (
+                  <p role="status" className="mt-3 text-sm">
+                    Loading import history…
+                  </p>
+                )}
+                {(importsQuery.data?.length ?? 0) > 0 ? (
                   <div className="mt-6 border-t border-slate-200 pt-4">
                     <h3 className="text-sm font-semibold text-slate-800">Previous imports</h3>
                     <ul className="mt-2 space-y-2 text-sm">

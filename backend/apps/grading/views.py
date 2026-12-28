@@ -602,9 +602,11 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
         if answer_text != part.answer_text:
             part.answer_text = answer_text
             part.save(update_fields=("answer_text", "updated_at"))
-            result = submission.grading_results.select_for_update().filter(
-                question_part_id=question_id
-            ).first()
+            result = (
+                submission.grading_results.select_for_update()
+                .filter(question_part_id=question_id)
+                .first()
+            )
             if result and "Answer changed" not in result.stale_changes:
                 result.stale_changes.append("Answer changed")
                 result.save(update_fields=("stale_changes", "updated_at"))
