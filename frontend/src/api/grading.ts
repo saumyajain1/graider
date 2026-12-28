@@ -347,6 +347,13 @@ export function updateGradingResult(
   })
 }
 
+export function reopenSubmission(id: number) {
+  return apiRequest<StudentSubmission>(`/api/submissions/${id}/reopen`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
 export function finalizeSubmission(submissionId: number) {
   return apiRequest<StudentSubmission>(`/api/submissions/${submissionId}/finalize`, {
     method: 'POST',

@@ -133,6 +133,13 @@ class SetupAndReplacementTests(JobExecutionMixin, APITestCase):
         self.question.save()
         self.assertEqual(self.assignment.workflow_status, Assignment.WorkflowStatus.DRAFT)
 
+    def test_criterion_description_is_enough_for_grading(self):
+        from .services.submission_workflow import validate_submission_ready_for_grading
+
+        self.criteria[0].title = ""
+        self.criteria[0].save()
+        validate_submission_ready_for_grading(self.submission)
+
     def test_blank_reference_and_empty_criterion_description_are_not_ready(self):
         answer = self.question.reference_answer
         answer.answer_text = " "

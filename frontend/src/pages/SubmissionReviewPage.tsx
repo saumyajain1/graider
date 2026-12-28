@@ -10,6 +10,7 @@ import { AIJobNotice } from '../components/AIJobNotice'
 import { getApiErrorMessage } from '../api/errors'
 import {
   dismissRemovedQuestion,
+  reopenSubmission,
   finalizeSubmission,
   saveCorrection,
   gradePreview,
@@ -386,46 +387,48 @@ function ReviewEditor({
         <legend className="text-base font-semibold text-slate-900">
           Rubric marks and feedback
         </legend>
-        {criteria.map((criterion) => {
+        {criteria.map((criterion, index) => {
           const row = draft.rows.find((item) => item.criterion_id === criterion.criterion_id)
           if (!row) return null
           return (
             <section
               key={criterion.criterion_id}
-              className="rounded-xl border border-slate-200 p-4"
+              className="grid items-center gap-3 border-b border-slate-200 py-3 lg:grid-cols-[1fr_auto_1.15fr]"
             >
-              <h3 className="font-semibold text-slate-950">
-                {criterion.title}{' '}
-                <span className="font-normal text-slate-500">· {criterion.max_points} marks</span>
-              </h3>
-              <p className="mt-1 text-sm leading-6 text-slate-600">
+              <div className="min-w-0">
+                {criterion.title && (
+                  <h3 className="font-semibold text-slate-950">{criterion.title}</h3>
+                )}
                 <MathText>{criterion.description}</MathText>
-              </p>
-              <div className="mt-3 grid gap-4 md:grid-cols-[10rem_1fr]">
-                <label className="block text-sm font-medium text-slate-700">
-                  Score for {criterion.title}
-                  <input
-                    type="number"
-                    min="0"
-                    max={criterion.max_points}
-                    step="0.01"
-                    value={row.score ?? ''}
-                    onChange={(event) =>
-                      editRow(criterion.criterion_id, { score: event.target.value || null })
-                    }
-                    className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Feedback for {criterion.title}
-                  <MathField
-                    key={saved}
-                    rows={3}
-                    value={row.feedback}
-                    onChange={(source) => editRow(criterion.criterion_id, { feedback: source })}
-                    className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
-                  />
-                </label>
+              </div>
+              <label className="inline-flex items-center gap-2 text-sm tabular-nums">
+                <span className="sr-only">
+                  Score for {criterion.title || 'criterion ' + (index + 1)}
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max={criterion.max_points}
+                  step="0.01"
+                  value={row.score ?? ''}
+                  onChange={(event) =>
+                    editRow(criterion.criterion_id, { score: event.target.value || null })
+                  }
+                  className="w-20 rounded-lg border border-slate-300 bg-white p-2 text-center font-semibold"
+                />
+                <span>/ {Number(criterion.max_points)}</span>
+              </label>
+              <div className="min-w-0 text-sm">
+                <MathField
+                  open
+                  placeholder="Feedback"
+                  aria-label={'Feedback for ' + (criterion.title || 'criterion ' + (index + 1))}
+                  key={saved}
+                  rows={2}
+                  value={row.feedback}
+                  onChange={(source) => editRow(criterion.criterion_id, { feedback: source })}
+                  className="rounded-lg border border-slate-300 bg-white p-2 placeholder:text-slate-400"
+                />
               </div>
             </section>
           )
@@ -534,6 +537,15 @@ export function SubmissionReviewPage() {
     },
   })
 
+  const reopen = useMutation({
+    mutationFn: () => reopenSubmission(Number(submissionId)),
+    onSuccess: async () => {
+      setStatusMessage('Reopened for review. Marks and feedback kept.')
+      setErrorMessage(null)
+      await refreshReviewData()
+    },
+    onError: (error) => setErrorMessage(getApiErrorMessage(error)),
+  })
   const finalizeMutation = useMutation({
     mutationFn: async () => {
       await drafts.saveAll({ dirtyOnly: true })
@@ -623,34 +635,48 @@ export function SubmissionReviewPage() {
           <p className="text-sm font-semibold tracking-[0.18em] text-fuchsia-200/65 uppercase">
             Finalize
           </p>
-          <h2 className="mt-3 font-['Space_Grotesk'] text-3xl font-bold">
-            Mark this review complete
-          </h2>
-          <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-            Save and finalize saves your edits, checks that every question is scored, and marks this
-            submission complete. Clear the Grading flags first. Extraction notes can stay. Editing a
-            finalized review reopens it.
-          </p>
-          <button
-            type="button"
-            disabled={
-              finalizeMutation.isPending ||
-              updateMutation.isPending ||
-              drafts.isSaving ||
-              !grading.questions.length ||
-              submission.grading_status === 'grading' ||
-              Boolean(jobs.forSubmission(submission.id)) ||
-              (submission.grading_status === 'finalized' && !drafts.hasChanges)
-            }
-            onClick={() => finalizeMutation.mutate()}
-            className="mt-6 inline-flex rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-fuchsia-100 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {submission.grading_status === 'finalized' && !drafts.hasChanges
-              ? 'Finalized'
-              : finalizeMutation.isPending
-                ? 'Finalizing...'
-                : 'Save and finalize'}
-          </button>
+          {submission.grading_status === 'finalized' && !drafts.hasChanges ? (
+            <>
+              <h2 className="font-bold text-lg">Finalized</h2>
+              <p className="my-3 text-sm">
+                Reopen to correct answers or regrade. Your marks and feedback will stay in place.
+              </p>
+              <button
+                type="button"
+                className="rounded-full bg-white px-4 py-2 font-semibold text-slate-950"
+                disabled={reopen.isPending}
+                onClick={() => reopen.mutate()}
+              >
+                Reopen for review
+              </button>
+            </>
+          ) : (
+            <>
+              <h2 className="mt-3 font-['Space_Grotesk'] text-3xl font-bold">
+                Mark this review complete
+              </h2>
+              <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
+                Save and finalize saves your edits, checks that every question is scored, and marks
+                this submission complete. Clear the Grading flags first. Extraction notes can stay.
+                Editing a finalized review reopens it.
+              </p>
+              <button
+                type="button"
+                disabled={
+                  finalizeMutation.isPending ||
+                  updateMutation.isPending ||
+                  drafts.isSaving ||
+                  !grading.questions.length ||
+                  submission.grading_status === 'grading' ||
+                  Boolean(jobs.forSubmission(submission.id))
+                }
+                onClick={() => finalizeMutation.mutate()}
+                className="mt-6 inline-flex rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-fuchsia-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {finalizeMutation.isPending ? 'Finalizing...' : 'Save and finalize'}
+              </button>
+            </>
+          )}
         </div>
       </section>
 
@@ -752,7 +778,12 @@ export function SubmissionReviewPage() {
             gradingResult={grading.grading_results.find(
               (result) => result.question_part_id === question.question_part_id,
             )}
-            isBusy={drafts.isSaving || updateMutation.isPending || finalizeMutation.isPending}
+            isBusy={
+              reopen.isPending ||
+              drafts.isSaving ||
+              updateMutation.isPending ||
+              finalizeMutation.isPending
+            }
             submissionId={submission.id}
             finalized={submission.grading_status === 'finalized'}
             refresh={refreshReviewData}

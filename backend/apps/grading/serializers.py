@@ -34,6 +34,7 @@ class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
 
 
 class RubricCriterionWriteSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(max_length=255, required=False, allow_blank=True)
     description = serializers.CharField(
         trim_whitespace=False, validators=[validate_math, require_content]
     )
@@ -131,7 +132,7 @@ class ReferenceAnswerCreateSerializer(serializers.Serializer):
 
 class RubricCriterionCreateSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
-    title = serializers.CharField(max_length=255)
+    title = serializers.CharField(max_length=255, default="", allow_blank=True)
     description = serializers.CharField(
         trim_whitespace=False, validators=[validate_math, require_content]
     )
@@ -303,7 +304,7 @@ class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
 
 class CriterionResultSerializer(serializers.Serializer):
     criterion_id = serializers.IntegerField()
-    title = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
     description = serializers.CharField()
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2)
     score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
@@ -421,7 +422,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
             if score is not None and score > Decimal(row["max_points"]):
                 raise serializers.ValidationError(
                     {
-                        "criterion_results": f"{row['title']}: score cannot exceed {row['max_points']}."
+                        "criterion_results": f"{row['title'] or 'Criterion'}: score cannot exceed {row['max_points']}."
                     }
                 )
             row["score"] = str(score) if score is not None else None

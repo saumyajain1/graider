@@ -46,6 +46,18 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.submission.refresh_from_db()
         return result
 
+    def test_reopen_keeps_marks_and_feedback_for_regrading(self):
+        result = self.finalized_grade()
+        url = reverse("submission-reopen", args=[self.submission.pk])
+        self.assertEqual(self.client.post(url).status_code, 200)
+        self.submission.refresh_from_db()
+        self.assertIsNone(self.submission.finalized_at)
+        self.assertEqual(self.submission.grading_status, "reviewed")
+        self.assertEqual(self.submission.total_score, result.score)
+        self.assertEqual(self.submission.grading_results.get().feedback, result.feedback)
+        self.assertEqual(self.client.post(url).status_code, 409)
+        self.assertFalse(AIJob.objects.exists())
+
     def export(self):
         response = self.client.get(reverse("assignment-export-csv", args=[self.assignment.id]))
         return next(csv.DictReader(StringIO(response.content.decode())))

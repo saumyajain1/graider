@@ -12,8 +12,8 @@ export const labels = {
   status: 'Status',
   upload_source: 'Source',
   created_at: 'Submitted',
-  extraction_count: 'Extraction',
-  grading_count: 'Grading',
+  extraction_count: 'Extraction issues',
+  grading_count: 'Grading issues',
   stale_count: 'Stale',
 }
 

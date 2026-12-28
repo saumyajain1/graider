@@ -278,8 +278,8 @@ export function SubmissionTable({
         )}
       </div>
       <p className="text-xs text-slate-600">
-        Extraction counts answers with unclear work. Grading counts grades flagged for review. Stale
-        counts grades affected by changes and notices for removed questions.
+        Extraction issues count answers with unclear work. Grading issues count grades flagged for
+        review. Stale counts grades affected by changes and notices for removed questions.
       </p>
       <div
         ref={container}
@@ -373,19 +373,28 @@ export function SubmissionTable({
                           : 'text-slate-500'
                       }
                     >
+                      {row[flag] > 0 && (
+                        <span aria-hidden="true">
+                          {flag === 'extraction_count'
+                            ? '⚠ '
+                            : flag === 'grading_count'
+                              ? '◆ '
+                              : '↻ '}
+                        </span>
+                      )}
                       {row[flag]}
                     </span>
                   </td>
                 ))}
                 <td className="bg-white px-3 py-3 md:sticky md:right-0 md:shadow-[-1px_0_0_0_#e2e8f0]">
                   <div className="flex items-center gap-2">
-                    {gradeAction(row)}
+                    {row.grading_status !== 'finalized' && gradeAction(row)}
                     <Link
                       aria-label={`Review ${row.student_name}`}
                       to={`/assignments/${assignmentId}/review/${row.id}`}
                       className="rounded-full border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:border-fuchsia-700 hover:text-fuchsia-700"
                     >
-                      Review
+                      {row.grading_status === 'finalized' ? 'Review / reopen' : 'Review'}
                     </Link>
                   </div>
                 </td>

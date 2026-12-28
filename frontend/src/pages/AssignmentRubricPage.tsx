@@ -50,8 +50,7 @@ function RubricCriterionEditor({
       description !== criterion.description ||
       maxPoints !== criterion.max_points,
     validate: () => {
-      if (!title.trim() || !description.trim())
-        throw new Error('Each rubric criterion needs a title and a description.')
+      if (!description.trim()) throw new Error('Each rubric criterion needs a description.')
       requireMarks(maxPoints, title || 'Criterion')
     },
     save: () => onSave(payload),
@@ -59,19 +58,20 @@ function RubricCriterionEditor({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-      <div className="grid gap-3 md:grid-cols-[0.25fr_1fr_0.18fr]">
+      <div className="grid gap-3 items-center lg:grid-cols-[minmax(7rem,1fr)_minmax(12rem,2.3fr)_5.5rem_auto]">
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
-          aria-label="Criterion title"
-          placeholder="Criterion"
+          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
+          aria-label="Criterion name (optional)"
+          placeholder="Name (optional)"
         />
         <MathField
-          key={criterion.description}
+          open
+          rows={2}
           value={description}
           onChange={(source) => setDescription(source)}
-          className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
+          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
           aria-label="Criterion description"
           placeholder="What earns these points?"
         />
@@ -82,28 +82,29 @@ function RubricCriterionEditor({
           step="0.01"
           value={maxPoints}
           onChange={(event) => setMaxPoints(event.target.value)}
-          className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
+          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
           aria-label="Maximum points"
+          title="Maximum marks"
           placeholder="Pts"
         />
-      </div>
-      <div className="mt-3 flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            void onSave(payload).catch(() => {})
-          }}
-          className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-700"
-        >
-          Save
-        </button>
-        <button
-          type="button"
-          onClick={() => onDelete()}
-          className="rounded-full border border-rose-200 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50"
-        >
-          Delete
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void onSave(payload).catch(() => {})
+            }}
+            className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white hover:bg-fuchsia-700"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete()}
+            className="rounded-lg px-2 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50"
+          >
+            Delete
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -152,7 +153,7 @@ function RubricQuestionSection({
     dirty: newDirty,
     validate: () => {
       if (!newDirty) return
-      if (!newCriterion.title.trim() || !newCriterion.description.trim())
+      if (!newCriterion.description.trim())
         throw new Error(`${group.display_label}: finish the new criterion or clear its draft.`)
       requireMarks(newCriterion.max_points, `${group.display_label} criterion`)
     },
@@ -213,17 +214,19 @@ function RubricQuestionSection({
 
       <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
         <p className="text-sm font-semibold text-slate-700">Add criterion manually</p>
-        <div className="mt-3 grid gap-3 md:grid-cols-[0.25fr_1fr_0.18fr_auto]">
+        <div className="mt-3 grid gap-3 items-center lg:grid-cols-[minmax(7rem,1fr)_minmax(12rem,2.3fr)_5.5rem_auto]">
           <input
             value={newCriterion.title}
             onChange={(event) =>
               setNewCriterion((current) => ({ ...current, title: event.target.value }))
             }
-            className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
-            aria-label="Criterion title"
-            placeholder="Criterion"
+            className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
+            aria-label="Criterion name (optional)"
+            placeholder="Name (optional)"
           />
           <MathField
+            open
+            rows={2}
             value={newCriterion.description}
             onChange={(source) =>
               setNewCriterion((current) => ({
@@ -231,7 +234,7 @@ function RubricQuestionSection({
                 description: source,
               }))
             }
-            className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
+            className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
             aria-label="Criterion description"
             placeholder="What should be graded?"
           />
@@ -247,17 +250,14 @@ function RubricQuestionSection({
                 max_points: event.target.value,
               }))
             }
-            className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
+            className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
             aria-label="Maximum points"
+            title="Maximum marks"
             placeholder="Pts"
           />
           <button
             type="button"
-            disabled={
-              !newCriterion.title.trim() ||
-              !newCriterion.description.trim() ||
-              !newCriterion.max_points.trim()
-            }
+            disabled={!newCriterion.description.trim() || !newCriterion.max_points.trim()}
             onClick={async () => {
               try {
                 await onCreate(newCriterion)

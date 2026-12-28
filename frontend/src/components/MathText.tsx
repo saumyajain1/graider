@@ -102,7 +102,7 @@ export function MathField({
     })
   }
   return (
-    <span className="block min-w-0 space-y-2">
+    <span className="group/math block min-w-0 space-y-2">
       <textarea
         {...props}
         autoFocus={!open}
@@ -111,7 +111,7 @@ export function MathField({
         onChange={(event) => onChange(event.target.value)}
         className={'block w-full ' + props.className}
       />
-      <span className="flex flex-wrap gap-3 text-sm text-fuchsia-800">
+      <span className="hidden flex-wrap gap-3 text-sm text-fuchsia-800 group-focus-within/math:flex">
         <MathHelp />
         {Object.entries({
           Inline: '\\(|\\)',

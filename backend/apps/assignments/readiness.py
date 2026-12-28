@@ -31,7 +31,7 @@ def assignment_readiness(assignment):
     )
     rubric_ready = answers_ready and all(
         bool(criteria := list(q.rubric_criteria.all()))
-        and all(c.max_points > 0 and c.title.strip() and c.description.strip() for c in criteria)
+        and all(c.max_points > 0 and c.description.strip() for c in criteria)
         and sum((c.max_points for c in criteria), Decimal("0")) == q.max_marks
         for q in questions
     )

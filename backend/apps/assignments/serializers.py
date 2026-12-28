@@ -222,6 +222,8 @@ def validate_math(value):
 
 
 class QuestionPartSerializer(serializers.ModelSerializer):
+    approve_version = serializers.DateTimeField(write_only=True, required=False)
+
     text = serializers.CharField(trim_whitespace=False, validators=[validate_math])
 
     def validate_text(self, text):
@@ -242,6 +244,7 @@ class QuestionPartSerializer(serializers.ModelSerializer):
         model = QuestionPart
         fields = (
             "id",
+            "approve_version",
             "assignment",
             "part_key",
             "source_label",
@@ -289,13 +292,27 @@ class QuestionPartSerializer(serializers.ModelSerializer):
         return attrs
 
     def update(self, instance, validated_data):
-        if instance.uncertainty_reason and any(
+        version = validated_data.pop("approve_version", None)
+        if version is not None:
+            if version != instance.updated_at:
+                raise serializers.ValidationError(
+                    "Reload and review the changed question before approving."
+                )
+            if not instance.uncertainty_reason:
+                raise serializers.ValidationError("Only flagged items need approval.")
+            if validated_data.get(
+                "part_type", instance.part_type
+            ) == "question" and not validated_data.get("max_marks", instance.max_marks):
+                raise serializers.ValidationError("Enter positive marks before approving.")
+            instance.teacher_approved = True
+        elif instance.uncertainty_reason and any(
             getattr(instance, field) != value for field, value in validated_data.items()
         ):
             instance.teacher_approved = False
         return super().update(instance, validated_data)
 
     def create(self, validated_data):
+        validated_data.pop("approve_version", None)
         assignment = self.context["assignment"]
         display_order = assignment.question_parts.count()
         part_key = build_part_key(assignment)

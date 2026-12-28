@@ -227,6 +227,26 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Assignment.objects.filter(id=assignment.id).exists())
 
+    def test_complete_and_approve_in_one_save_requires_the_displayed_version(self):
+        assignment = Assignment.objects.create(teacher=self.user, title="Quiz")
+        question = QuestionPart.objects.create(
+            assignment=assignment,
+            part_key="Q1",
+            text="Solve.",
+            created_by_ai=True,
+            uncertainty_reason="Missing marks",
+        )
+        url = reverse("question-detail", args=[question.pk])
+        data = {"max_marks": "4", "approve_version": question.updated_at.isoformat()}
+        response = self.client.patch(url, data, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["teacher_approved"])
+        self.assertEqual(
+            self.client.patch(url, {**data, "max_marks": "3"}, format="json").status_code, 400
+        )
+        question.refresh_from_db()
+        self.assertEqual(question.max_marks, 4)
+
     def test_flagged_context_and_unmarked_questions_need_separate_saved_approvals(self):
         assignment = Assignment.objects.create(
             teacher=self.user, title="Draft", raw_assignment_text="42"

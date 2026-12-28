@@ -25,6 +25,7 @@ import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraf
 import { requireMarks, marksInCents } from '../lib/marks'
 
 type QuestionEditorPayload = {
+  approve_version?: string
   source_label?: string
   parent_key?: string
   text: string
@@ -87,6 +88,10 @@ function QuestionEditor({
   }
   const dirty = JSON.stringify(payload) !== JSON.stringify(saved)
   const pending = needsApproval(question)
+  const approveOnSave = Boolean(
+    question.uncertainty_reason && dirty && (partType === 'context' || Number(maxMarks) > 0),
+  )
+  const changes = approveOnSave ? { ...payload, approve_version: question.updated_at } : payload
   useDraft(`question-${question.id}`, {
     dirty,
     validate: () => {
@@ -94,7 +99,7 @@ function QuestionEditor({
       if (partType === 'question' && (maxMarks || !pending))
         requireMarks(maxMarks, question.display_label)
     },
-    save: () => onSave(payload),
+    save: () => onSave(changes),
   })
 
   return (
@@ -202,11 +207,14 @@ function QuestionEditor({
           <p className="font-semibold">{pending || dirty ? 'Review required' : 'Approved'}</p>
           <p className="mt-1 whitespace-pre-wrap">{question.uncertainty_reason}</p>
           {dirty ? (
-            <p className="mt-2">Save your changes, then approve this version.</p>
+            <p className="mt-2">
+              Check the changes before saving. Saving also approves this item once its marks are
+              complete.
+            </p>
           ) : (
             pending &&
             (!canApprove(question, dirty) ? (
-              <p className="mt-2">Enter and save the marks before approving.</p>
+              <p className="mt-2">Enter the marks, then save and approve.</p>
             ) : (
               <button
                 type="button"
@@ -223,11 +231,11 @@ function QuestionEditor({
         <button
           type="button"
           onClick={() => {
-            void onSave(payload).catch(() => {})
+            void onSave(changes).catch(() => {})
           }}
           className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-700"
         >
-          Save changes
+          {approveOnSave ? 'Save and approve' : 'Save changes'}
         </button>
         <button
           type="button"

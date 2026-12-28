@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cancelJob, getJob, retryJob, type AIJob } from '../api/jobs'
 import { getApiErrorMessage } from '../api/errors'
@@ -16,6 +16,14 @@ import { Icon } from './Icon'
 import { ReplacementConfirmation } from './ReplacementConfirmation'
 
 export function AIJobsPanel() {
+  const panel = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (panel.current && !panel.current.contains(event.target as Node)) panel.current.open = false
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [])
   const jobs = useAIJobs()
   const drafts = useWorkflowDrafts()
   const confirmation = useConfirmation()
@@ -122,6 +130,13 @@ export function AIJobsPanel() {
         cancelLabel="Keep paused"
       />
       <details
+        ref={panel}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.currentTarget.open = false
+            event.currentTarget.querySelector('summary')?.focus()
+          }
+        }}
         onToggle={(event) => {
           if (event.currentTarget.open) jobs.refresh()
         }}
