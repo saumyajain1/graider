@@ -49,6 +49,8 @@ Search by name or student number. Combine status, source, grade range or ungrade
 
 A question can count in all three columns. Shared grading instructions or a model or prompt change can affect many AI grades at once. Teacher-only grades are independent of AI model changes. Successful regrading against current inputs clears the corresponding stale warning. Dismiss a removed-question notice separately or regrade the full submission successfully.
 
+If you correct a mapped answer after marking, the existing grade shows **Stale · Answer changed**. The class list counts that question once as stale. Saving the correction keeps the marks and feedback, adds no grading flag and makes no AI call. You can still finalize and export.
+
 ### Save, regrade and export
 
 - **Save answer** replaces the mapped text for that question. The original upload remains available. Marks stay as saved until you edit them or regrade. Resolve missing mappings before requesting a regrade.

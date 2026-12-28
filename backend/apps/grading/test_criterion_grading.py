@@ -621,6 +621,12 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.data["answer_text"], "Working\n42")
         self.assertNotIn("extracted_answer_text", response.data)
         self.assertNotIn("teacher_correction", response.data)
+        listing = reverse("submission-list", args=[self.assignment.pk])
+        result = self.client.get(self.url).data["grading_results"][0]
+        self.assertEqual(result["stale_reasons"], ["Answer changed"])
+        self.assertEqual(result["score"], "3.50")
+        self.assertFalse(result["needs_review"])
+        self.assertEqual(self.client.get(listing).data[0]["stale_count"], 1)
         self.assertEqual(self.client.patch(route, payload, format="json").status_code, 409)
         self.assertEqual(grade.call_count, 1)
         self.assertEqual(AIJob.objects.count(), 1)
@@ -657,6 +663,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(grade.call_args.args[3], "Working\n42")
         saved = self.client.get(self.url).data["answer_parts"][0]
         self.assertEqual(saved, response.data)
+        self.assertEqual(self.client.get(listing).data[0]["stale_count"], 0)
         self.assertEqual(GradingResult.objects.get().score, Decimal("5.00"))
 
     @patch("apps.grading.services.grading_pipeline.grade_question_part")

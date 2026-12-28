@@ -14,7 +14,7 @@ Every editable output has one current value. AI supplies the initial draft. Each
 
 ## Execution rules
 
-- Use plain language when asking the project owner a question. Start with what the teacher will see or what could happen to a student's marks. Give a short example with real numbers when it helps. Explain any unfamiliar term before using it. State the choice, what each option changes, and your recommendation. Use "grade the class" for grading multiple students at once.
+- Use plain language in every response, including reviews, progress updates and questions. Describe a concrete example from the teacher’s perspective first. Explain technical terms in everyday words when needed. Start with what the teacher will see or what could happen to a student's marks. Give a short example with real numbers when it helps. Explain any unfamiliar term before using it. State the choice, what each option changes, and your recommendation. Use "grade the class" for grading multiple students at once.
 - Only support the latest database schema and API. There are no real users yet. Production records are disposable test data. Migrations may change or discard those records when needed. Skip compatibility code for older schemas and avoid asking how to preserve test records. Continue using disposable databases for verification.
 
 - Each numbered step is one commit-sized change. After every step, leave your changes unstaged and uncommitted for review. Stop and wait for approval before continuing. Never commit automatically. Preserve unrelated edits.
