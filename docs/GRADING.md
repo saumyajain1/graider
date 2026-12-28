@@ -16,15 +16,64 @@ flowchart LR
     Finalize --> Export["CSV results"]
 ```
 
-1. **Assignment overview:** paste text or upload TXT/PDF. Replacing a file explicitly selects extracted file text or retained edited text; extraction can be previewed before saving. Updating the source does not automatically regenerate questions.
-2. **Questions:** extract or create scored questions and unscored shared context. Scored questions require text and positive marks. AI preserves explicit marks and proposes allocations when absent, using the whole assignment and any stated total. Fully marked supported structured text can use deterministic extraction. Teachers review every proposed allocation.
-3. **Reference answers:** create/edit the expected answer for each scored question. Generation fills missing answers by default; replacement is explicit and confirmed.
-4. **Rubric:** define positive criteria whose points sum exactly to the question's marks. AI generation requires a reference answer and is validated before publication. The assignment maximum is the sum of scored-question maxima.
-5. **Submissions:** add a named student's text/file, or import CSV. Student number is optional. Queues show searchable/filterable metadata rather than full answers. Full answers and feedback belong on the individual review page.
-6. **Review:** inspect and edit each criterion's score/feedback, question feedback and review flags. Ungraded submissions provide blank editors for manual grading. Totals update from the criterion scores.
-7. **Finalize/export:** Save and finalize saves drafts before the server verifies completeness, score bounds and cleared review flags. Editing/regrading reopens a finalized result. CSV currently exports all submission statuses, including unfinished rows.
+### Prepare the marking guide
 
-Save and continue saves valid drafts before navigation. Workspace navigation offers Save/Discard/Stay for unsaved changes; reload/closure uses the browser warning. Drafts are in memory and do not survive browser restart.
+1. Paste assignment text, upload TXT or PDF, or add questions by hand. Saved text takes priority. **Extract from PDF** sends the entire private document to OpenAI, including page images and handwritten notes. Replacing a file or editing the source does not regenerate questions automatically.
+2. Compare the extraction with the downloaded original. Check the extracted order, shared context, labels and marks. Context is unscored. Check the reason beside each uncertain item against the original. Save corrections, supply missing positive marks and **approve each flagged item** even if it looks right. Pending approval blocks later steps, including grading and student review. If the version changed, reload and check it again.
+3. Write or generate reference answers and criteria. By default, reference generation fills gaps. Confirm before replacing saved answers. For AI grading, each scored question needs a reference and a rubric with positive allocations adding up to its maximum.
+
+**Editing math.** Choose Edit or Edit answer. Hover over ∑, focus it with the keyboard or tap it for examples. Escape closes the help. Select text and try Inline, Display, Fraction or Root. Type `\(x^2\)` within a sentence or `\[\frac{1}{2}\]` for a separate line. An opening math delimiter starts a live preview. Plain prose and dollar amounts stay plain. Check highlighted source if a formula fails. Fix unmatched delimiters before saving. A rendered formula can still be mathematically wrong. Done closes the editor. Use the surrounding Save action to persist the change. Cancel restores the value from when editing began.
+
+Save and continue saves valid drafts before navigation. Follow the unsaved-work prompt to save, discard or stay. Drafts held in memory cannot survive a browser restart.
+
+### Find student work
+
+Open **Submissions** to add individual responses, upload TXT/PDF or import a UTF-8 CSV. Include `student_name` and `response_text` (or `raw_response_text`). Student numbers are optional. For example:
+
+```csv
+student_name,student_identifier,response_text
+Alex,S01,"Q1: 2 + 2 = 5"
+```
+
+Search by name or student number. Combine status, source, grade range or ungraded, submission date and flag filters. Sort either way by name, number, grade, status, source, date or any flag count. Flag columns start with the highest counts. A missing score stays last and zero sorts as a number. Open Review for student work and the original upload. Back to submissions and browser Back restore your filters, sort and position during the session.
+
+**Grade all** covers eligible ungraded submissions across the assignment. **Regrade class** and **Export CSV** also use assignment-wide scope, even when filters hide students.
+
+### Which flags need action?
+
+| Flag       | What to check                                                                                                   | Effect                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Extraction | Compare unclear handwriting, symbols or question placement with the upload. Edit the answer under its question. | Readable fragments still go to grading. The reason survives a correction and can remain after finalization. |
+| Grading    | Check the proposed scores and feedback. Clear the review flag after checking.                                   | An unresolved grading flag blocks finalization.                                                             |
+| Stale      | Check the listed change, such as a revised reference, rubric, mapped answer or deleted question.                | Published marks stay available for review and export. No automatic regrade or required acknowledgement.     |
+
+A question can count in all three columns. Shared grading instructions or a model or prompt change can affect many AI grades at once. Teacher-only grades are independent of AI model changes. Successful regrading against current inputs clears the corresponding stale warning. Dismiss a removed-question notice separately or regrade the full submission successfully.
+
+### Save, regrade and export
+
+- **Save answer** replaces the mapped text for that question. The original upload remains available. Marks stay as saved until you edit them or regrade. Resolve missing mappings before requesting a regrade.
+- **Save review changes** replaces edited scores and feedback without an AI call. Zero stays zero. Feedback cleared by the teacher stays empty. A missing score leaves the total incomplete. Saving feedback alone keeps existing marks. Use the same review page to enter marks manually without paying for an AI call.
+- **Regrade** replaces marks and feedback, including teacher edits, only after successful publication. Confirm the named question or check the number of teacher-edited question grades for the student or class. If a newer save arrives during grading, the edit wins. Other students can finish.
+- **Save and finalize** requires valid scores for every scored question and cleared grading flags. Check uncertain work even when finalization is allowed. A grade edit or successful regrade reopens the result. CSV includes every status, the current totals and question scores and feedback. Missing scores export as blanks. Check the status column before sharing results. Keep downloaded files private because they include student names and numbers.
+
+### What changes after confirmation?
+
+When you see a change warning, **Cancel** is the default. Cancelling leaves the saved work intact. If the affected work changes before confirmation, check the new warning before proceeding.
+
+| Teacher action                                           | When a warning appears and which grades change                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Delete a scored question or convert it to shared context | A saved reference, rubric, mapped answer or grade triggers confirmation. The action removes that work and feedback, recalculates totals and leaves a stale notice with the question label. Conversion keeps the text as context. An unused question needs no confirmation.                                                                 |
+| Replace all questions                                    | Confirm replacement of an existing set. Successful extraction removes old questions and dependent work. Affected totals become blank. Failed replacement keeps the old set.                                                                                                                                                                |
+| Change maximum marks                                     | When a rubric or grade exists, confirm proportional scaling of live criteria and published marks for that question. Halving a 10-mark maximum scales 6 and 4 to 3 and 2, and scores of 4 and 3 to 2 and 1.5. Other questions keep their marks. Totals update and affected grades become stale. An unchanged maximum needs no confirmation. |
+| Edit, remove or regenerate rubric criteria               | Confirm before replacing criteria or affecting published grades. Removal has a separate warning. Each allocation changes independently. Published grades keep their saved rubric, marks and feedback. New grading requires matching totals. Reordering alone is safe.                                                                      |
+
+Deleting a 5-mark question worth 5 from a finalized 10/10 leaves 5/5. The CSV loses that question's columns. Totals stay blank if any remaining score is missing or no scored questions remain.
+
+### Decide what to send for another grade
+
+For a transcription error, save the corrected answer and regrade just that question. A replacement of the whole student or class can overwrite unrelated teacher scores. If the confirmation count changes, read the updated scope before continuing. A question with several teacher-edited criteria counts once. Cancelling confirmation leaves the grades intact. A failed or interrupted job leaves the last complete grade visible.
+
+Manual replacement also applies to shared context, question drafts, reference answers and rubrics. If you remove feedback, opening Review or exporting again will show the empty field. There is no earlier AI grade to restore. Save a private export first if you need a record of the current results.
 
 ## Admission and duplicate protection
 
@@ -38,7 +87,9 @@ A batch parent tracks progress; each student has an independent child job. Admis
 
 ```mermaid
 flowchart TD
-    Snapshot["Freeze grading inputs and AI configuration"] --> Map["Map full response to every internal question key"]
+    Snapshot["Freeze grading inputs and AI configuration"] --> Saved{"Complete saved answers for regrading?"}
+    Saved -->|Yes| Question
+    Saved -->|First grade| Map["Map full response to every internal question key"]
     Map --> MapSave["Save mapping checkpoint"]
     MapSave --> Question["Next scored question"]
     Question --> Missing{"Usable answer?"}
@@ -49,25 +100,23 @@ flowchart TD
     Validate --> Save
     Save --> More{"More questions?"}
     More -->|Yes| Question
-    More -->|No| Guard["Recheck inputs, claim and teacher overrides"]
+    More -->|No| Guard["Recheck inputs, claim and saved grade versions"]
     Guard --> Publish["Publish every result for this student in one transaction"]
 ```
 
-**Mapping:** one AI call sees the entire submission and the structured question list, including shared context. It returns an excerpt and mapping confidence for every internal question key. Duplicate, unknown or missing keys are rejected. An unanswered question has an empty excerpt.
+**Mapping.** One request matches the full student text or original PDF to all scored questions and shared context. Missing, duplicate or unknown keys fail validation. Readable, partial, blank and unreadable answers stay distinct. The prompt asks for every mistake, line break and intermediate step to be preserved. Unclear handwriting gets a reason separate from the transcription. Handwriting accuracy remains unmeasured.
 
-**Criterion grading:** for each answered question, the prompt includes its wording, shared context, maximum, saved reference answer, every rubric criterion's stable ID/title/description/maximum, and the mapped student excerpt. Both the reference and rubric are used. The structured response must contain every criterion exactly once, with an in-bounds score having at most two decimal places and individual feedback. It also includes overall feedback, a brief reasoning summary, model-reported confidence and a review flag.
+**Criterion grading.** The grader receives the mapped text for that question with its wording, shared context, maximum, reference, instructions and rubric. Every criterion ID must appear once with feedback and an in-range score to two decimal places at most. The model also supplies overall feedback, reasoning, confidence and a review flag.
 
-The application validates the response and calculates totals itself:
+The application checks the structure of the response and calculates totals itself. A valid response can still contain an incorrect transcription or an unfair deduction. Compare the marks with the original work and your rubric.
 
 ```text
 Question score = sum of that question's criterion scores
-Submission score = sum of complete question scores
+Submission score = sum of question scores once every scored question has a score
 Assignment maximum = sum of scored question maxima
 ```
 
-An unanswered question receives zero for every criterion and missing-answer feedback without a grading provider call. With ten answered questions, one student normally needs eleven calls: one mapping plus ten grading calls. Ten such students need 110 calls. A question-generation job can use deterministic extraction or an additional repair request; its call count is not the grading formula.
-
-Blank manual criterion scores mean unfinished work, rather than zero. Partial reviews can be saved but cannot be finalized. Zero is a valid score and remains zero in totals and exports. Earlier aggregate-only results retain their recorded grade; Graider does not fabricate historical criterion scores.
+Blank and unreadable answers receive zero and explanatory feedback without a grading call. A legible fragment still goes to the grader. Ten answered questions typically use one mapping and ten scoring calls. A full regrade with saved answers skips mapping. [Configuration and token reservations](SETUP.md#upload-limits-and-ai-costs) determine what the worker can admit.
 
 ## Concurrency and publication
 
@@ -75,9 +124,21 @@ The worker admits students in a rolling window. With the default three-student/t
 
 Checkpoints are private. The frontend receives all question results for a student after publication, rather than partially replacing that student's old grade. Other students can remain queued/running. Bulk reference/rubric replacement likewise waits for all selected outputs before publishing atomically. Unrelated dirty frontend editors are preserved and refresh is deferred until drafts are resolved.
 
-Publication compares the frozen inputs with the current records. Changed/deleted inputs supersede unfinished work. Existing teacher criterion overrides are preserved when criterion IDs and maxima remain compatible. A changed rubric that cannot preserve an override automatically requires attention instead of silently discarding it. Legacy manually overridden aggregate totals also require manual review before criterion regrading.
+Publication rechecks saved inputs and grade versions. If a teacher saved a newer correction, the older job cannot publish over it. Published grades keep the rubric used for marking. Each teacher save or successful regrade updates one current value. Recovery copies are cleared after publication or when a job is superseded. [Deletion and retention](SETUP.md#assignment-deletion-and-ai-job-retention) also covers uploads and provider copies.
 
-This protection covers unfinished work. Already-published grades are not automatically marked stale when inputs later change; [stale published grades](ROADMAP.md#user-experience) remain an open issue.
+### Example from the synthetic workflow check
+
+A teacher approves an uncertain unit in Q2. The original student work stays on the individual page. The class list contains only summary data. A partially legible Q1 answer is mapped once. The class list reports one extraction warning and one grading flag after marking. A simulated scoring failure leaves no partial grade. Resume reuses the transcription, and the teacher checks the grading flag, saves 5/5 and 1/1, then finalizes. Changing Q1 to 2.5 marks makes the saved total 3.5/3.5 for this student. A rubric title edit keeps those scores. Removing Q2 leaves 2.5/2.5 in review and 2.50 in the CSV, with no Q2 columns.
+
+[Run the synthetic regression](../backend/apps/grading/test_saved_work.py) from `backend/` with the test settings and PostgreSQL described in [Setup](SETUP.md):
+
+```sh
+python manage.py test apps.grading.test_saved_work.SavedWorkTests.test_flagged_work_from_approval_through_retry_export_and_deletion --noinput
+```
+
+This check uses synthetic text and a CSV. The separate [upload tests](../backend/apps/grading/test_uploads.py) exercise PDF handling, independent size limits and private downloads. [Job retention tests](../backend/apps/ai_jobs/test_retention.py) cover rollback, batch deletion and another assignment surviving.
+
+The fixture simulates extraction uncertainty, model responses, a scoring interruption and a usage receipt. It checks the app's handling of this work, including upload removal after commit. It does not measure real handwriting recognition, score agreement with teachers, latency or provider charges.
 
 ## Recovery, retries and accounting
 

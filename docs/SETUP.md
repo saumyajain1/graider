@@ -162,6 +162,35 @@ Keep the image repository public for credential-free local/Render pulls. Docker 
 
 Open `/api/docs/` on the running service for Swagger UI and `/api/schema/` for generated OpenAPI. The pages are public; authenticated operations require login, CSRF and ownership. **Try it out** uses the current browser session. Custom API actions declare serializers in their code; no separate OpenAPI document is manually maintained. CI regenerates and validates it.
 
+## Upload limits and AI costs
+
+A successful upload stores a private original. You can download the original from the teacher workspace. Graider checks type, byte size and PDF page count locally. Reject encrypted or invalid PDFs before submitting them to AI. For longer exams, reduce the scan size or enter the question text manually. Verify the upload path using [the synthetic workflow](GRADING.md#example-from-the-synthetic-workflow-check).
+
+Set these values in the root `.env` and restart both web and worker. An unset per-file override inherits `GRAIDER_MAX_UPLOAD_BYTES` (10 MiB). For example, allow a larger assignment booklet while keeping student work small:
+
+```dotenv
+GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES=15728640
+GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES=5242880
+GRAIDER_MAX_PDF_PAGES=30
+```
+
+| Input                                   | Default                                    | Controls                                                     |
+| --------------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
+| Assignment TXT or PDF                   | 10 MiB per file                            | `GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES`                        |
+| Student TXT or PDF                      | 10 MiB per file                            | `GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES`                        |
+| Either PDF                              | 30 pages per file                          | `GRAIDER_MAX_PDF_PAGES`                                      |
+| Assignment text and individual response | 100,000 and 50,000 characters respectively | `GRAIDER_MAX_ASSIGNMENT_CHARS`, `GRAIDER_MAX_RESPONSE_CHARS` |
+| UTF-8 CSV                               | 2 MiB and 100 data rows                    | `GRAIDER_MAX_CSV_BYTES`, `GRAIDER_MAX_CSV_ROWS`              |
+| Stored students                         | 100 per assignment                         | `GRAIDER_MAX_SUBMISSIONS_PER_ASSIGNMENT`                     |
+
+Use TXT, pasted text or CSV for typed answers and PDF for scans. Standalone photos and diagrams requiring interpretation are outside the supported workflow. A valid upload can still exceed an AI quota. Check proxy request limits, private storage and available tokens before increasing file sizes.
+
+**What gets sent.** When the teacher selects assignment PDF extraction or maps an original student PDF, OpenAI receives all pages and their images, including identifying information. Saved assignment text can be used instead of PDF extraction. Regrading uses saved answer text. See the [teacher workflow](GRADING.md) for approval and review.
+
+**What counts toward cost.** The worker estimates PDF text plus 4,096 tokens per page image and reserves capacity for prompts, the output schema and up to 8,192 output tokens. This estimate is for admission and can differ from billed usage. A 30-page PDF alone adds 122,880 estimated image tokens. One mapping request plus one scoring request per readable answer is typical. Regrading, regeneration and retries may incur new charges. An uncertain charge requires explicit confirmation to retry.
+
+Default allowances are 250,000 tokens per teacher per UTC day, 500,000 per teacher per UTC month and 2,000,000 across the deployment per UTC month. Configure `GRAIDER_USER_DAILY_TOKENS`, `GRAIDER_USER_MONTHLY_TOKENS` and `GRAIDER_GLOBAL_MONTHLY_TOKENS` respectively. The default rate is 40 provider request starts per teacher per minute. See [.env.example](../.env.example) for model and output settings. Actual charges depend on provider prices and usage. A token cap is not a fixed price.
+
 ## Background-job settings
 
 Web and worker must share the database, feature flag and socket path. All fifteen controls have comments in `.env.example`:
@@ -199,9 +228,11 @@ Set `GRAIDER_AI_JOBS_ENABLED=false` and restart both processes together to pause
 | `cancelled`                         | No further publication; published student results remain                     |
 | Admission `503`                     | Check maintenance flag, worker logs and shared socket/database               |
 
-Prefer pausing the current image when diagnosing a fault. Rollback images must support the stored snapshot/prompt/output versions and asynchronous API. Older synchronous images are not compatible rollback targets. Current job versions are all 1. Do not force replay by editing snapshots/checkpoints. Closing the browser does not cancel a job, but execution cannot continue while Render itself is stopped.
+Prefer pausing the current image when diagnosing a fault. Rollback images must support the stored snapshot/prompt/output versions and asynchronous API. Older synchronous images are not compatible rollback targets. Do not force replay by editing snapshots/checkpoints. Closing the browser does not cancel a job, but execution cannot continue while Render itself is stopped.
 
 ### Assignment deletion and AI job retention
+
+Run migrations before starting the worker. Migration `ai_jobs.0002_assignment_job_ownership` removes already detached jobs and makes assignment ownership mandatory. Use a disposable database for the verification workflow. Never run deletion tests against a deployment.
 
 Deleting an assignment removes its submissions, published results and entire AI job tree in one database transaction, even when a worker is waiting for a response. The app schedules deletion of the assignment file, student uploads and original CSV files after commit. A rollback keeps the records and files. A late provider response can settle usage charges but cannot recreate the job. Quota and billing records survive.
 
