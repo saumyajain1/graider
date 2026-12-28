@@ -83,7 +83,7 @@ The supplied [render.yaml](../render.yaml) describes the service. For manual set
 1. Prepare a Neon PostgreSQL database and private `uploads` bucket on the same branch. The supplied configuration uses AWS US East 2 (Ohio).
 2. In Render choose **New → Web Service → Existing Image** and enter `docker.io/saumyaj1/graider:latest`. Choose the Free instance for the demo, Ohio region and health check `/health/`. Leave the Docker command override empty.
 3. Add production environment values below. **Add from .env** can import a dotenv file, but replace local-development values first. Do not upload credentials to the repository.
-4. Deploy. Startup applies migrations and checks settings, then supervises Gunicorn and the AI worker. Existing accounts, files and grades are preserved; never reset the live database.
+4. Deploy. Startup applies migrations and checks settings, then supervises Gunicorn and the AI worker. Use the current schema or an empty database for this release. Routine startup never resets the database.
 5. Check `/health/`, login and a sample AI action. A successful HTTP health check does not prove worker readiness: AI admission returns `503` if the worker is unavailable. Verify progress, complete student publication and saved-job recovery after restart.
 
 Render's [prebuilt-image documentation](https://render.com/docs/deploying-an-image) explains service creation and deploy hooks. Updating a registry tag alone does not redeploy an image-backed service; the configured GitHub workflow calls the hook. Its [free-service limitations](https://render.com/docs/free) include sleep and an ephemeral filesystem. Database/files live in Neon; work stops during sleep and resumes after incoming traffic wakes the service.
@@ -232,7 +232,7 @@ Prefer pausing the current image when diagnosing a fault. Rollback images must s
 
 ### Assignment deletion and AI job retention
 
-Run migrations before starting the worker. Migration `ai_jobs.0002_assignment_job_ownership` removes already detached jobs and makes assignment ownership mandatory. Use a disposable database for the verification workflow. Never run deletion tests against a deployment.
+Start this release with an empty application database. The initial migrations already include the current grading fields and assignment ownership rules. A database that recorded the previous initial migrations will skip them. Use a fresh database or reset a disposable test database before upgrading. Use a disposable database for the verification workflow. Never run deletion tests against a deployment.
 
 Deleting an assignment removes its submissions, published results and entire AI job tree in one database transaction, even when a worker is waiting for a response. The app schedules deletion of the assignment file, student uploads and original CSV files after commit. A rollback keeps the records and files. A late provider response can settle usage charges but cannot recreate the job. Quota and billing records survive.
 

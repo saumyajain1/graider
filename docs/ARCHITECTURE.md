@@ -156,7 +156,7 @@ The coordinator lock and constraints protect global concurrency and quota reserv
 | Atomic publication                                | Private checkpoints never expose half of a student's replacement grade. Previous results remain visible during regrading.                                                                    |
 | Explicit linking and teacher review               | Matching emails never merge accounts automatically. AI proposes marks/feedback; teachers can edit and must satisfy completeness checks before finalization.                                  |
 | Versioned checkpoints and conservative retries    | Recover known saved work; require acknowledgement when another request may incur a duplicate charge. This is not an exactly-once guarantee for an external provider.                         |
-| Persistent private files and additive migrations  | Redeployments preserve uploads, accounts and grades. Existing databases are upgraded rather than reset.                                                                                      |
+| Private uploads and fresh database setup          | The initial migrations create the complete schema for this release. Use a new database when replacing the previous demo schema. Subsequent restarts keep data.                               |
 | Build-once image delivery                         | CI validates code, packages static assets and publishes immutable commit tags. Render's hook deploys the passing commit image.                                                               |
 
 ## Authentication and security

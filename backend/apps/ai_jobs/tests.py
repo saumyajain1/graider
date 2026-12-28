@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.test import APIClient
@@ -14,6 +13,7 @@ from rest_framework.test import APIClient
 from apps.assignments.models import Assignment, QuestionPart
 from apps.grading.models import (
     GradingResult,
+    LLMQuotaLock,
     LLMUsage,
     ReferenceAnswer,
     RubricCriterion,
@@ -731,43 +731,7 @@ class ConcurrentAdmissionTests(JobFixtures, TransactionTestCase):
         )
 
 
-class MigrationUpgradeTests(TransactionTestCase):
-    def test_additive_upgrade_preserves_existing_accounts_assignment_grades_and_usage(self):
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        executor.migrate([("ai_jobs", None)])
-        try:
-            user = get_user_model().objects.create_user(email="upgrade@example.test")
-            assignment = Assignment.objects.create(
-                teacher=user, title="Existing assignment", source_file="existing/file.txt"
-            )
-            question = QuestionPart.objects.create(
-                assignment=assignment, part_key="Q1", text="Question", max_marks=5
-            )
-            submission = StudentSubmission.objects.create(
-                assignment=assignment, student_name="Existing student", total_score=4
-            )
-            result = GradingResult.objects.create(
-                submission=submission,
-                question_part=question,
-                max_score=5,
-                score=4,
-                feedback="Existing teacher feedback",
-                criterion_results=[{"title": "Existing criterion"}],
-            )
-            usage = LLMUsage.objects.create(
-                user=user, operation="submission_grading", model="existing-model", total_tokens=200
-            )
-            MigrationExecutor(connection).migrate(latest)
-            self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
-            assignment.refresh_from_db()
-            result.refresh_from_db()
-            usage.refresh_from_db()
-            self.assertEqual(assignment.source_file.name, "existing/file.txt")
-            self.assertEqual(result.score, 4)
-            self.assertEqual(result.feedback, "Existing teacher feedback")
-            self.assertEqual(result.criterion_results, [{"title": "Existing criterion"}])
-            self.assertEqual(usage.total_tokens, 200)
-            self.assertTrue(AIJobCoordinator.objects.filter(pk=1).exists())
-        finally:
-            MigrationExecutor(connection).migrate(latest)
+class InitialDatabaseTests(TestCase):
+    def test_fresh_database_has_both_worker_locks(self):
+        self.assertTrue(LLMQuotaLock.objects.filter(pk=1).exists())
+        self.assertTrue(AIJobCoordinator.objects.filter(pk=1).exists())
