@@ -35,6 +35,13 @@ class JobExecutionMixin:
             patch("apps.ai_jobs.accounting.RecipeService.parse", side_effect=reply)
         )
 
+    def confirm_replacement(self, url, payload):
+        preview = self.client.post(url, payload, format="json")
+        self.assertEqual(preview.status_code, 409, preview.data)
+        return self.client.post(
+            url, payload, format="json", HTTP_X_CONFIRM_IMPACT=preview.data["version"]
+        )
+
     def drain_jobs(self):
         for _ in range(250):
             claim = claim_next()

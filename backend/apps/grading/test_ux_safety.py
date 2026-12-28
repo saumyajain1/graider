@@ -72,10 +72,10 @@ class ReviewCompletionTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
         second.delete()
         result = self.submission.grading_results.get()
-        result.criterion_results[0]["final_score"] = "NaN"
+        result.criterion_results[0]["score"] = "NaN"
         result.save()
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
-        result.criterion_results[0]["final_score"] = "10.00"
+        result.criterion_results[0]["score"] = "10.00"
         result.save()
         self.assertEqual(self.client.post(self.finalize_url).status_code, 400)
 
@@ -185,8 +185,8 @@ class SetupAndReplacementTests(JobExecutionMixin, APITestCase):
         self.ai_outputs["rubric_generation"] = {
             "criteria": [{"title": "New", "description": "New rubric", "max_points": 5}]
         }
-        response = self.client.post(
-            url, {"question_part_id": self.question.pk, "replace_existing": True}, format="json"
+        response = self.confirm_replacement(
+            url, {"question_part_id": self.question.pk, "replace_existing": True}
         )
         self.assertEqual(response.status_code, 202)
         self.drain_jobs()

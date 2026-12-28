@@ -5,13 +5,16 @@ from .views import (
     AssignmentListCreateView,
     AssignmentSourceFileView,
     AssignmentSourcePreviewView,
+    QuestionApprovalView,
     QuestionDetailView,
     QuestionGenerateView,
     QuestionListCreateView,
     QuestionReorderView,
+    UploadLimitsView,
 )
 
 urlpatterns = [
+    path("upload-limits", UploadLimitsView.as_view(), name="upload-limits"),
     path("", AssignmentListCreateView.as_view(), name="assignment-list"),
     path("<int:assignment_id>", AssignmentDetailView.as_view(), name="assignment-detail"),
     path(
@@ -34,6 +37,11 @@ urlpatterns = [
         "<int:assignment_id>/questions/reorder",
         QuestionReorderView.as_view(),
         name="question-reorder",
+    ),
+    path(
+        "questions/<int:question_id>/approve",
+        QuestionApprovalView.as_view(),
+        name="question-approve",
     ),
     path("questions/<int:question_id>", QuestionDetailView.as_view(), name="question-detail"),
 ]

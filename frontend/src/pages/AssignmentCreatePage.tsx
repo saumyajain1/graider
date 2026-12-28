@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { createAssignment, type AssignmentPayload } from '../api/assignments'
+import { DocumentUpload } from '../components/DocumentUpload'
 import { useDraft, useDraftSaves } from '../hooks/useDraftSaves'
 import { getApiErrorMessage } from '../api/errors'
 
@@ -47,8 +48,8 @@ export function AssignmentCreatePage() {
         </p>
         <h1 className="mt-3 section-title">Create an assignment</h1>
         <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-          Paste your questions or upload a TXT file or PDF. You can review and edit the text after
-          creating the assignment.
+          Upload a PDF or TXT file, or paste your questions. Save the assignment, then open
+          Questions to extract editable drafts or write your own.
         </p>
       </div>
 
@@ -112,13 +113,12 @@ export function AssignmentCreatePage() {
               <span className="mb-2 block text-sm font-medium text-slate-700">
                 Upload source file
               </span>
-              <input
-                type="file"
-                accept=".txt,.pdf"
-                onChange={(event) =>
+              <DocumentUpload
+                kind="assignment"
+                onSelect={(file) =>
                   setForm((current) => ({
                     ...current,
-                    source_file: event.target.files?.[0] ?? null,
+                    source_file: file,
                   }))
                 }
                 className="block w-full rounded-2xl border border-dashed border-slate-300 px-4 py-4 text-sm text-slate-500"
@@ -126,7 +126,9 @@ export function AssignmentCreatePage() {
             </label>
 
             <label className="block">
-              <span className="mb-2 block text-sm font-medium text-slate-700">Assignment text</span>
+              <span className="mb-2 block text-sm font-medium text-slate-700">
+                Assignment text (optional with a file)
+              </span>
               <textarea
                 rows={14}
                 value={form.raw_assignment_text}
@@ -137,7 +139,7 @@ export function AssignmentCreatePage() {
                   }))
                 }
                 className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                placeholder="Paste the assignment prompt here, or leave this blank and let a file populate it."
+                placeholder="Enter text to use it instead of the uploaded file. Leave blank to use the file."
               />
             </label>
 

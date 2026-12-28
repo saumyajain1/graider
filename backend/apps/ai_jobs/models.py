@@ -43,7 +43,7 @@ class AIJob(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    assignment = models.ForeignKey("assignments.Assignment", null=True, on_delete=models.SET_NULL)
+    assignment = models.ForeignKey("assignments.Assignment", on_delete=models.CASCADE)
     submission = models.ForeignKey(
         "grading.StudentSubmission", null=True, blank=True, on_delete=models.SET_NULL
     )

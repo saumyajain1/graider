@@ -7,9 +7,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
 from reportlab.pdfgen import canvas
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
+from apps.ai_jobs.models import AIJob
+from apps.ai_jobs.snapshots import capture_inputs
 from apps.assignments.models import Assignment
 from apps.grading.models import StudentSubmission, SubmissionImport
 
@@ -141,7 +144,81 @@ class PrivateUploadTests(APITestCase):
             404,
         )
 
-    @override_settings(GRAIDER_MAX_UPLOAD_BYTES=10)
+    @override_settings(
+        GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES=8, GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES=12
+    )
+    def test_independent_upload_limits_on_all_entry_points(self):
+        assignment = self.make_assignment()
+        limits = self.client.get(reverse("upload-limits"))
+        self.assertEqual(limits.data, {"assignment_bytes": 8, "submission_bytes": 12})
+        for method, route, extra, field, limit, success in [
+            ("post", "assignment-list", {"title": "Quiz"}, "source_file", 8, 201),
+            ("post", "assignment-source-preview", {}, "source_file", 8, 200),
+            ("patch", "assignment-detail", {}, "source_file", 8, 200),
+            ("post", "submission-list", {"student_name": "Alex"}, "response_file", 12, 201),
+        ]:
+            url = reverse(route, args=[] if route == "assignment-list" else [assignment.pk])
+            for size in (limit, limit + 1):
+                with (
+                    self.subTest(route=route, size=size),
+                    patch.object(default_storage, "save", wraps=default_storage.save) as save,
+                ):
+                    response = getattr(self.client, method)(
+                        url,
+                        {**extra, field: SimpleUploadedFile("test.txt", b"a" * size)},
+                        format="multipart",
+                    )
+                    self.assertEqual(response.status_code, success if size == limit else 413)
+                    if size > limit or route == "assignment-source-preview":
+                        save.assert_not_called()
+        self.assertFalse(AIJob.objects.exists())
+
+    @patch("pypdf._page.PageObject.extract_text", side_effect=AssertionError("No local extraction"))
+    def test_assignment_pdf_preview_and_replacement_skip_text_extraction(self, extract):
+        assignment = self.make_assignment()
+        for route, method in [
+            ("assignment-source-preview", "post"),
+            ("assignment-detail", "patch"),
+        ]:
+            response = getattr(self.client, method)(
+                reverse(route, args=[assignment.id]),
+                {
+                    "source_file": SimpleUploadedFile("quiz.pdf", pdf_with_pages(1)),
+                    "source_text_mode": "file",
+                },
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 200)
+        extract.assert_not_called()
+        self.assertTrue(response.data["uses_pdf"])
+        self.assertFalse(response.data["raw_assignment_text"])
+        self.assertFalse(AIJob.objects.exists())
+
+    def test_original_pdfs_pass_through_storage_without_local_text_when_enabled(self):
+        data = pdf_with_pages(1)
+        with override_settings(
+            GRAIDER_ASSIGNMENT_PDF_ENABLED=True, GRAIDER_SUBMISSION_PDF_ENABLED=True
+        ):
+            response = self.client.post(
+                reverse("assignment-list"),
+                {"title": "Quiz", "source_file": SimpleUploadedFile("quiz.pdf", data)},
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 201)
+            assignment = Assignment.objects.get()
+            self.assertEqual(assignment.raw_assignment_text, "")
+            self.assertEqual(assignment.source_file.read(), data)
+            response = self.client.post(
+                reverse("submission-list", args=[assignment.id]),
+                {"student_name": "Alex", "response_file": SimpleUploadedFile("work.pdf", data)},
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 201)
+            submission = StudentSubmission.objects.get()
+            self.assertEqual(submission.raw_response_text, "")
+            self.assertEqual(submission.response_file.read(), data)
+
+    @override_settings(GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES=10)
     def test_oversized_assignment_file_returns_413_without_storage(self):
         response = self.client.post(
             reverse("assignment-list"),
@@ -150,6 +227,36 @@ class PrivateUploadTests(APITestCase):
         )
         self.assertEqual(response.status_code, 413)
         self.assertEqual(Assignment.objects.count(), 0)
+
+    def test_scan_without_text_requires_an_explicit_pdf_request(self):
+        buffer = BytesIO()
+        document = canvas.Canvas(buffer)
+        document.rect(100, 500, 100, 100)
+        document.showPage()
+        document.save()
+        response = self.client.post(
+            reverse("assignment-list"),
+            {"title": "Scan", "source_file": SimpleUploadedFile("scan.pdf", buffer.getvalue())},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201)
+        assignment = Assignment.objects.get()
+        self.assertFalse(assignment.raw_assignment_text)
+        self.assertEqual(assignment.source_file.read(), buffer.getvalue())
+        response = self.client.post(
+            reverse("submission-list", args=[assignment.pk]),
+            {
+                "student_name": "Alex",
+                "response_file": SimpleUploadedFile("scan.pdf", buffer.getvalue()),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(StudentSubmission.objects.get().raw_response_text)
+        with self.assertRaisesMessage(ValidationError, "Choose Extract from PDF"):
+            capture_inputs(assignment, "questions", {})
+        job_input = capture_inputs(assignment, "questions", {"use_pdf": True})
+        self.assertEqual(job_input["pdf_key"], assignment.source_file.name)
 
     @override_settings(GRAIDER_MAX_PDF_PAGES=1)
     def test_pdf_page_limit_returns_413(self):
@@ -228,18 +335,16 @@ class PrivateUploadTests(APITestCase):
         )
         self.assertEqual(response.status_code, 413)
 
-    @override_settings(GRAIDER_MAX_ASSIGNMENT_CHARS=5)
-    def test_extracted_pdf_text_limit_returns_413(self):
+    @override_settings(GRAIDER_MAX_RESPONSE_CHARS=5)
+    def test_submission_txt_limit_is_independent_of_pdf_validation(self):
+        assignment = self.make_assignment()
         response = self.client.post(
-            reverse("assignment-list"),
-            {
-                "title": "Too much PDF text",
-                "source_file": SimpleUploadedFile("long.pdf", pdf_with_pages(1)),
-            },
+            reverse("submission-list", args=[assignment.pk]),
+            {"student_name": "Alex", "response_file": SimpleUploadedFile("long.txt", b"123456")},
             format="multipart",
         )
         self.assertEqual(response.status_code, 413)
-        self.assertEqual(Assignment.objects.count(), 0)
+        self.assertFalse(StudentSubmission.objects.exists())
 
     @override_settings(GRAIDER_MAX_RESPONSE_CHARS=5)
     def test_submission_text_limit_returns_413(self):

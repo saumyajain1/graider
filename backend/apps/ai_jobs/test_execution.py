@@ -1,3 +1,4 @@
+import base64
 import os
 import socket
 import sys
@@ -6,19 +7,23 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
 from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from openai import APIConnectionError, RateLimitError
+from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
-from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
+from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage, SubmissionAnswerPart
 from apps.grading.services.schemas import (
     GeneratedQuestionGradeSchema,
     GeneratedQuestionSetSchema,
@@ -26,12 +31,15 @@ from apps.grading.services.schemas import (
     GeneratedRubricSchema,
     SubmissionAnswerMappingSchema,
 )
+from apps.grading.services.usage import reserve_usage
+from apps.grading.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
 
 from .accounting import AttemptAccounting, RecipeService
 from .engine import claim_next, heartbeat, run_claim
 from .models import AIJob, AIJobAttempt, AIJobStep, JobState
 from .recipes import execute_recipe
 from .runtime import Worker, notify_worker
+from .serializers import JobDetailSerializer
 from .services import JobConflict, cancel_job, retry_job
 from .tests import JobFixtures
 
@@ -60,6 +68,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
                     {
                         "part_key": q.part_key,
                         "extracted_answer_text": "2+2=4",
+                        "extraction_status": "readable",
+                        "extraction_reason": None,
                         "mapping_confidence": 0.9,
                     }
                     for q in self.assignment.question_parts.filter(part_type="question")
@@ -93,16 +103,20 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
                 ]
             }
         elif schema == GeneratedQuestionSetSchema:
-            output = {
-                "parts": [
-                    {
-                        "part_type": "question",
-                        "source_label": "1",
-                        "text": "New question",
-                        "max_marks": 5,
-                    }
-                ]
-            }
+            output = getattr(
+                self,
+                "extraction",
+                {
+                    "parts": [
+                        {
+                            "part_type": "question",
+                            "source_label": "1",
+                            "text": "New question",
+                            "max_marks": 5,
+                        }
+                    ]
+                },
+            )
         else:
             raise AssertionError(schema)
         return SimpleNamespace(
@@ -134,18 +148,39 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(GradingResult.objects.exists())
         self.assertIsNone(claim_next())
         result = GradingResult.objects.get()
-        self.assertEqual(result.ai_score, 3)
-        self.assertEqual(result.final_score, 3)
+        self.assertEqual(result.score, 3)
         self.assertEqual(len(result.criterion_results), 2)
         prompt = self.calls[-1]["messages"][-1]["content"]
         for text in ("Reference answer:", "Method", "Answer", "Use x=2.", "2+2=4"):
             self.assertIn(text, prompt)
+        self.assertIn("Grading instructions:", prompt)
         self.assertRegex(prompt, r"Reference answer:\s*4\b")
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
         self.assertEqual(job.result_reference["submission_id"], self.submission.id)
         self.assertEqual(LLMUsage.objects.count(), 2)
         self.assertEqual(AIJobAttempt.objects.filter(state="succeeded").count(), 2)
+
+    def test_approved_wording_and_shared_context_reach_all_later_prompts(self):
+        self.question.text = "Explain the edited expression."
+        self.question.uncertainty_reason = "Check the expression."
+        self.question.teacher_approved = True
+        self.question.save()
+        self.context.text = "Edited setup: 42"
+        self.context.uncertainty_reason = "Check the constant."
+        self.context.teacher_approved = True
+        self.context.save()
+        for operation in ("reference_answers", "rubric"):
+            self.enqueue(operation, options={"replace_existing": True})
+            self.drain()
+        self.enqueue()
+        self.drain()
+        self.assertEqual(len(self.calls), 4)
+        for request in self.calls:
+            prompt = request["messages"][-1]["content"]
+            self.assertIn(self.context.text, prompt)
+            self.assertIn(self.question.text, prompt)
+            self.assertNotIn("Check the constant.", prompt)
 
     def test_saved_model_and_reasoning_survive_env_changes(self):
         with patch.dict(
@@ -161,12 +196,19 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(self.calls[-1]["model"], "saved-model")
         self.assertEqual(self.calls[-1]["reasoning_effort"], "low")
 
+    def assert_content_cleared(self, job):
+        job.refresh_from_db()
+        self.assertEqual(set(job.input_snapshot), {"options"})
+        self.assertFalse(job.steps.exclude(checkpoint={}).exists())
+        self.assertFalse(AIJobAttempt.objects.filter(step__job=job).exclude(output={}).exists())
+
     def test_generation_publishes_all_three_artifact_types(self):
         for operation in ("reference_answers", "rubric"):
             job = self.enqueue(operation, options={"replace_existing": True})
             self.drain()
             job.refresh_from_db()
             self.assertEqual(job.state, "succeeded")
+            self.assert_content_cleared(job)
         self.question.refresh_from_db()
         self.assertEqual(self.question.reference_answer.answer_text, "New model answer")
         self.assertEqual(self.question.rubric_criteria.get().title, "New criterion")
@@ -174,7 +216,226 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
+        self.assert_content_cleared(job)
         self.assertEqual(self.assignment.question_parts.get().text, "New question")
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_pdf_extraction_sends_original_privately_and_replays_saved_response(self):
+        # An image-only assignment contains no searchable text.
+        pages = [Image.new("RGB", (480, 240), "white") for _ in range(2)]
+        ImageDraw.Draw(pages[0]).text(
+            (20, 30), "Given\n42\n1. Calculate x. [5 marks]", fill="black"
+        )
+        ImageDraw.Draw(pages[1]).text((20, 30), "2. Explain your work.", fill="black")
+        buffer = BytesIO()
+        pages[0].save(buffer, format="PDF", save_all=True, append_images=pages[1:])
+        content = buffer.getvalue()
+        self.extraction = {
+            "parts": [
+                {
+                    "part_type": "context",
+                    "text": "Given\n42",
+                    "parent_key": "group",
+                    "uncertainty_reason": "Confirm 42.",
+                },
+                {
+                    "source_label": "1",
+                    "text": "Calculate x.",
+                    "parent_key": "group",
+                    "max_marks": 5,
+                },
+                {
+                    "source_label": "2",
+                    "text": "Explain your work.",
+                    "parent_key": "group",
+                    "max_marks": None,
+                },
+            ]
+        }
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("private-student.pdf", ContentFile(content))
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
+        key = self.assignment.source_file.name
+        self.assertEqual(job.input_snapshot["pdf_key"], key)
+        receipt = str(JobDetailSerializer(job).data)
+        self.assertNotIn(key, receipt)
+        self.assertNotIn("private-student.pdf", receipt)
+        encoded = base64.b64encode(content).decode()
+        self.assertNotIn(encoded, str(job.input_snapshot))
+        self.assertNotIn(encoded, receipt)
+
+        step_id, token = claim_next()
+        step = AIJobStep.objects.select_related("job").get(pk=step_id)
+        with patch("apps.ai_jobs.accounting.reserve_usage", wraps=reserve_usage) as reserve:
+            execute_recipe(step, RecipeService(step, token, client=self.provider_client))
+        self.assertGreater(reserve.call_args.kwargs["estimated_tokens"], 8192 + 2 * 4096)
+        parts = self.calls[0]["messages"][-1]["content"]
+        self.assertEqual(parts[1]["file"]["file_data"], "data:application/pdf;base64," + encoded)
+        self.assertEqual(parts[1]["file"]["filename"], "document.pdf")
+        self.assertNotIn(key, str(self.calls))
+        self.assertNotIn(Path(key).name, str(self.calls))
+        AIJobStep.objects.filter(pk=step_id).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.SUCCEEDED)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(LLMUsage.objects.count(), 1)
+        setup, first, second = self.assignment.question_parts.all()
+        self.assertEqual(setup.text, "Given\n42")
+        self.assertTrue(setup.approval_pending)
+        self.assertEqual(first.source_label, "1")
+        self.assertEqual(first.max_marks, 5)
+        self.assertEqual(second.source_label, "2")
+        self.assertEqual(second.parent_key, setup.parent_key)
+        self.assertIsNone(second.max_marks)
+        self.assertTrue(second.approval_pending)
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
+    def test_two_page_scan_maps_once_and_a_correction_regrades_one_question(self):
+        other = self.make_question("Q2")
+        pages = [Image.new("RGB", (520, 320), "white") for _ in range(2)]
+        ImageDraw.Draw(pages[0]).text((20, 40), "1. 2+2 = ", fill="black")
+        ImageDraw.Draw(pages[1]).text((20, 40), "5\n2. 4", fill="black")
+        file = BytesIO()
+        pages[0].save(file, "PDF", save_all=True, append_images=pages[1:])
+        self.submission.raw_response_text = ""
+        self.submission.response_file.save("scan.pdf", ContentFile(file.getvalue()))
+
+        def provider(**kwargs):
+            if kwargs["response_format"] == GeneratedQuestionGradeSchema:
+                self.question = (
+                    other if "Answer for two" in kwargs["messages"][-1]["content"] else first
+                )
+            result = self.provider(**kwargs)
+            if kwargs["response_format"] == SubmissionAnswerMappingSchema:
+                for item in result.choices[0].message.parsed.answers:
+                    item.extracted_answer_text = (
+                        "2+2=\n5" if item.part_key == "Q1" else "Answer for two"
+                    )
+            return result
+
+        first = self.question
+        self.provider_client.chat.completions.parse = provider
+        job = self.enqueue()
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, "succeeded", job.error_message)
+        self.assert_content_cleared(job)
+        self.assertEqual(len(self.calls), 3)
+        self.assertIn("2+2=\n5", self.calls[1]["messages"][-1]["content"])
+        self.assertFalse(job.steps.exclude(checkpoint={}).exists())
+        self.assertFalse(
+            AIJobAttempt.objects.filter(step__job=job, step__key="map").exclude(output={}).exists()
+        )
+        self.assertEqual(self.submission.response_file.read(), file.getvalue())
+        untouched = self.submission.grading_results.get(question_part=other)
+        before = untouched.updated_at
+        answer = self.submission.answer_parts.get(question_part=first)
+        answer.answer_text = "Corrected line\n42"
+        answer.save()
+        self.enqueue(
+            options={
+                "regrade": True,
+                "question_part_id": first.pk,
+                "answer_updated_at": answer.updated_at.isoformat(),
+            }
+        )
+        self.drain()
+        self.assertEqual(len(self.calls), 4)
+        self.assertIn("Corrected line\n42", self.calls[-1]["messages"][-1]["content"])
+        self.assertNotIn("2+2=\n5", self.calls[-1]["messages"][-1]["content"])
+        untouched.refresh_from_db()
+        self.assertEqual(before, untouched.updated_at)
+        full = self.enqueue(options={"regrade": True})
+        self.assertNotIn("pdf_key", full.input_snapshot)
+        self.assertNotIn("map", full.steps.values_list("key", flat=True))
+        self.drain()
+        full.refresh_from_db()
+        self.assert_content_cleared(full)
+        self.assertEqual(full.state, "succeeded", full.error_message)
+        self.assertEqual(len(self.calls), 6)
+        self.assertIn("Corrected line\n42", self.calls[-2]["messages"][-1]["content"])
+        self.assertTrue(
+            all(isinstance(call["messages"][-1]["content"], str) for call in self.calls[1:])
+        )
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
+    def test_submission_pdf_only_goes_to_mapping_and_replacement_blocks_publication(self):
+        content = pdf_with_pages(1)
+        self.submission.raw_response_text = ""
+        self.submission.response_file.save("work.pdf", ContentFile(content))
+        job = self.enqueue()
+        self.run_step()
+        file = self.calls[0]["messages"][-1]["content"][1]["file"]
+        self.assertEqual(base64.b64decode(file["file_data"].split(",")[1]), content)
+        self.callback = lambda _: self.submission.response_file.save(
+            "work.pdf", ContentFile(pdf_with_pages(2))
+        )
+        self.drain()
+        self.assertIsInstance(self.calls[1]["messages"][-1]["content"], str)
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.SUPERSEDED)
+        self.assertFalse(GradingResult.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_inaccessible_pdf_fails_before_reservation_and_keeps_credentials_private(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
+        with patch.object(default_storage, "open", side_effect=OSError("secret-signed-url")):
+            self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("Upload a valid", job.error_message)
+        self.assertNotIn("secret-signed-url", str(JobDetailSerializer(job).data))
+        self.assertFalse(self.calls)
+        self.assertFalse(LLMUsage.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_pdf_removed_during_request_preserves_existing_questions(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(pdf_with_pages(1)))
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
+        self.callback = lambda _: default_storage.delete(job.input_snapshot["pdf_key"])
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertTrue(self.assignment.question_parts.filter(pk=self.question.pk).exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_corrupt_saved_pdf_does_not_reach_provider_or_usage(self):
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("corrupt.pdf", ContentFile(b"invalid"))
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, JobState.FAILED)
+        self.assertIn("Upload a valid", job.error_message)
+        self.assertFalse(self.calls)
+        self.assertFalse(LLMUsage.objects.exists())
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_provider_error_cannot_echo_pdf_in_logs_or_job_detail(self):
+        content = pdf_with_pages(1)
+        self.assignment.raw_assignment_text = ""
+        self.assignment.source_file.save("work.pdf", ContentFile(content))
+        job = self.enqueue("questions", options={"replace_existing": True, "use_pdf": True})
+        encoded = base64.b64encode(content).decode()
+
+        def reject(request):
+            raise RuntimeError(str(request["messages"]) + "secret-signed-url")
+
+        self.callback = reject
+        with self.assertLogs("apps.grading.services.openai_client", "WARNING") as logs:
+            self.drain()
+        job.refresh_from_db()
+        public_output = str(logs.output) + str(JobDetailSerializer(job).data)
+        self.assertNotIn(encoded, public_output)
+        self.assertNotIn(job.input_snapshot["pdf_key"], public_output)
+        self.assertNotIn("secret-signed-url", public_output)
+        self.assertEqual(len(self.calls), 1)
 
     def test_saved_response_replays_after_death_before_checkpoint(self):
         job = self.enqueue("reference_answers", options={"replace_existing": True})
@@ -189,6 +450,25 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(LLMUsage.objects.count(), 1)
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
+
+    def test_interrupted_response_cannot_replace_a_later_teacher_edit(self):
+        job = self.enqueue("reference_answers", options={"replace_existing": True})
+        step_id, token = claim_next()
+        step = AIJobStep.objects.select_related("job").get(pk=step_id)
+        execute_recipe(step, RecipeService(step, token, client=self.provider_client))
+        self.assertTrue(step.attempts.exclude(output={}).exists())
+        reference = self.question.reference_answer
+        reference.answer_text = "Teacher correction after interruption"
+        reference.save()
+        AIJobStep.objects.filter(pk=step_id).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.drain()
+        self.assert_content_cleared(job)
+        self.assertEqual(job.state, "superseded")
+        reference.refresh_from_db()
+        self.assertEqual(reference.answer_text, "Teacher correction after interruption")
+        self.assertEqual(len(self.calls), 1)
 
     def test_stale_owner_cannot_checkpoint_or_extend_expired_lease(self):
         self.enqueue()
@@ -308,28 +588,67 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertFalse(GradingResult.objects.exists())
         self.assertFalse(job.targets.filter(active=True).exists())
 
-    def test_teacher_criterion_overrides_and_feedback_survive_regrading(self):
+    def test_newer_edit_in_one_batch_child_does_not_block_another_student(self):
+        other = self.make_submission("Other student")
+        self.enqueue("grade_batch")
+        self.drain()
+        result = GradingResult.objects.get(submission=self.submission)
+        parent = self.enqueue("grade_batch", options={"regrade": True})
+        result.feedback = "Updated by teacher"
+        result.save()
+        self.drain()
+        children = dict(parent.children.values_list("submission_id", "state"))
+        self.assertEqual(children[self.submission.pk], "superseded")
+        self.assertEqual(children[other.pk], "succeeded")
+        self.assert_content_cleared(parent)
+        for child in parent.children.all():
+            self.assert_content_cleared(child)
+        result.refresh_from_db()
+        self.assertEqual(result.feedback, "Updated by teacher")
+
+    def test_teacher_edit_during_regrade_blocks_publication(self):
+        self.enqueue()
+        self.drain()
+        result = GradingResult.objects.get()
+        job = self.enqueue(options={"regrade": True})
+
+        def teacher_save(_):
+            result.feedback = "Saved during grading"
+            result.teacher_edited = True
+            result.save()
+
+        self.callback = teacher_save
+        self.drain()
+        job.refresh_from_db()
+        result.refresh_from_db()
+        self.assertEqual(job.state, "superseded")
+        self.assertIn("Review", job.error_message)
+        self.assertEqual(result.feedback, "Saved during grading")
+        self.assertTrue(result.teacher_edited)
+
+    def test_regrading_replaces_teacher_marks_and_feedback(self):
         self.enqueue()
         self.drain()
         result = GradingResult.objects.get()
         rows = result.criterion_results
-        rows[0]["final_score"], rows[0]["final_feedback"] = "3", "Teacher explanation"
-        result.final_score, result.final_feedback, result.criterion_results = (
+        rows[0]["score"], rows[0]["feedback"] = "3", "Teacher explanation"
+        result.score, result.feedback, result.criterion_results = (
             4,
             "Teacher overall",
             rows,
         )
         # Older published results may still contain an outdated denominator.
+        result.teacher_edited = True
         result.max_score = 0
         result.save()
         self.enqueue(options={"regrade": True})
         self.drain()
         result.refresh_from_db()
-        self.assertEqual(result.ai_score, 3)
-        self.assertEqual(result.final_score, 4)
+        self.assertEqual(result.score, 3)
         self.assertEqual(result.max_score, self.question.max_marks)
-        self.assertEqual(result.final_feedback, "Teacher overall")
-        self.assertEqual(result.criterion_results[0]["final_feedback"], "Teacher explanation")
+        self.assertEqual(result.feedback, "Overall feedback")
+        self.assertEqual(result.criterion_results[0]["feedback"], "Evidence-based deduction")
+        self.assertFalse(result.teacher_edited)
 
     @override_settings(GRAIDER_AI_STUDENT_CONCURRENCY=1)
     def test_student_result_publishes_while_next_student_is_unfinished(self):
@@ -595,30 +914,31 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         parent.refresh_from_db()
         self.assertNotIn(parent.state, ("queued", "running", "retry_wait"))
 
-    def test_regrade_does_not_erase_legacy_teacher_total(self):
+    def test_explicit_regrade_replaces_legacy_teacher_total(self):
         GradingResult.objects.create(
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            ai_score=2,
-            final_score=4,
-            final_feedback="Teacher total",
+            score=4,
+            feedback="Teacher total",
+        )
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
         )
         job = self.enqueue(options={"regrade": True})
         self.drain()
         job.refresh_from_db()
-        self.assertEqual(job.state, "needs_attention")
-        self.assertEqual(GradingResult.objects.get().final_score, 4)
-        self.assertEqual(job.completed_steps, 2)
+        self.assertEqual(job.state, "succeeded")
+        self.assertEqual(GradingResult.objects.get().score, 3)
+        self.assertEqual(job.completed_steps, 1)
 
-    def test_deleted_assignment_supersedes_saved_result_without_publishing(self):
+    def test_deleted_assignment_rejects_late_response_and_keeps_usage(self):
         job = self.enqueue("reference_answers", options={"replace_existing": True})
         self.callback = lambda kwargs: self.assignment.delete()
         self.run_step()
         self.assertIsNone(claim_next())
-        job.refresh_from_db()
-        self.assertEqual(job.state, "superseded")
-        self.assertIsNone(job.assignment_id)
+        self.assertFalse(AIJob.objects.filter(pk=job.pk).exists())
+        self.assertFalse(AIJobAttempt.objects.exists())
         self.assertEqual(LLMUsage.objects.get().total_tokens, 130)
 
     def test_deleted_job_does_not_crash_worker_or_erase_existing_usage(self):

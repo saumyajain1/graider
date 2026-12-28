@@ -1,4 +1,4 @@
-import { ApiError, apiRequest } from './client'
+import { ApiError, apiRequest, confirmationHeaders } from './client'
 import { aiAction } from './jobs'
 import { isSubmissionGrading } from './reviewData'
 
@@ -46,12 +46,31 @@ export type StudentSubmission = {
   response_filename: string | null
   ingestion_notes: string
   upload_source: 'manual' | 'file' | 'csv'
+  has_grades: boolean
+  removed_questions: Record<string, string>
   grading_status: 'pending' | 'grading' | 'graded' | 'reviewed' | 'finalized' | 'failed'
   total_score: string | null
   last_error: string
   finalized_at: string | null
   created_at: string
   updated_at: string
+}
+
+export type SubmissionSummary = Pick<
+  StudentSubmission,
+  | 'id'
+  | 'student_name'
+  | 'student_identifier'
+  | 'upload_source'
+  | 'has_grades'
+  | 'grading_status'
+  | 'total_score'
+  | 'finalized_at'
+  | 'created_at'
+> & {
+  extraction_count: number
+  grading_count: number
+  stale_count: number
 }
 
 export type SubmissionImport = {
@@ -69,7 +88,9 @@ export type SubmissionAnswerPart = {
   source_label: string
   display_label: string
   question_text: string
-  extracted_answer_text: string
+  answer_text: string
+  extraction_status: 'readable' | 'partial' | 'blank' | 'unreadable' | ''
+  extraction_reason: string
   mapping_confidence: string | null
   created_at: string
   updated_at: string
@@ -80,16 +101,11 @@ export type CriterionResult = {
   title: string
   description: string
   max_points: string
-  ai_score: string | null
-  final_score: string | null
-  ai_feedback: string
-  final_feedback: string
+  score: string | null
+  feedback: string
 }
 
-export type CriterionReview = Pick<
-  CriterionResult,
-  'criterion_id' | 'final_score' | 'final_feedback'
->
+export type CriterionReview = Pick<CriterionResult, 'criterion_id' | 'score' | 'feedback'>
 
 export type GradingResult = {
   id: number
@@ -98,11 +114,11 @@ export type GradingResult = {
   source_label: string
   display_label: string
   question_text: string
-  ai_score: string | null
-  final_score: string | null
+  score: string | null
+  teacher_edited: boolean
+  stale_reasons: string[]
   max_score: string
-  ai_feedback: string
-  final_feedback: string
+  feedback: string
   criterion_results: CriterionResult[]
   reasoning_summary: string
   confidence_score: string | null
@@ -162,8 +178,10 @@ export function createRubricCriterion(
     description: string
     max_points: string
   },
+  version?: string,
 ) {
   return apiRequest<RubricCriterion>(`/api/assignments/${assignmentId}/rubric`, {
+    headers: confirmationHeaders(version),
     method: 'POST',
     body: JSON.stringify(payload),
   })
@@ -172,15 +190,18 @@ export function createRubricCriterion(
 export function updateRubricCriterion(
   criterionId: number,
   payload: Partial<Pick<RubricCriterion, 'title' | 'description' | 'max_points'>>,
+  version?: string,
 ) {
   return apiRequest<RubricCriterion>(`/api/rubric-criteria/${criterionId}`, {
+    headers: confirmationHeaders(version),
     method: 'PATCH',
     body: JSON.stringify(payload),
   })
 }
 
-export function deleteRubricCriterion(criterionId: number) {
+export function deleteRubricCriterion(criterionId: number, version?: string) {
   return apiRequest<void>(`/api/rubric-criteria/${criterionId}`, {
+    headers: confirmationHeaders(version),
     method: 'DELETE',
   })
 }
@@ -188,12 +209,13 @@ export function deleteRubricCriterion(criterionId: number) {
 export function generateRubric(
   assignmentId: string,
   payload?: { question_part_id?: number; replace_existing?: boolean },
+  version?: string,
 ) {
-  return aiAction(`/api/assignments/${assignmentId}/rubric/generate`, payload ?? {})
+  return aiAction(`/api/assignments/${assignmentId}/rubric/generate`, payload ?? {}, version)
 }
 
 export function listSubmissions(assignmentId: string) {
-  return apiRequest<StudentSubmission[]>(`/api/assignments/${assignmentId}/submissions`)
+  return apiRequest<SubmissionSummary[]>(`/api/assignments/${assignmentId}/submissions`)
 }
 
 export function listSubmissionImports(assignmentId: string) {
@@ -240,12 +262,45 @@ export function getSubmission(submissionId: number) {
   return apiRequest<StudentSubmission>(`/api/submissions/${submissionId}`)
 }
 
-export function gradeSubmission(submissionId: number, regrade = false) {
-  return aiAction(`/api/submissions/${submissionId}/grade`, { regrade })
+export function saveCorrection(
+  submissionId: number,
+  answer: SubmissionAnswerPart,
+  correction: string,
+) {
+  return apiRequest<SubmissionAnswerPart>(
+    `/api/submissions/${submissionId}/answers/${answer.question_part_id}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ answer_text: correction, updated_at: answer.updated_at }),
+    },
+  )
 }
 
-export function gradeAllSubmissions(assignmentId: string, regrade = false) {
-  return aiAction(`/api/assignments/${assignmentId}/grade-all`, { regrade })
+export function gradePreview(path: string) {
+  return apiRequest<{ teacher_count: number; grade_count: number; version: string }>(path)
+}
+
+export function regradeAnswer(submissionId: number, answer: SubmissionAnswerPart, version: string) {
+  return aiAction(`/api/submissions/${submissionId}/grade`, {
+    regrade: true,
+    grade_version: version,
+    question_part_id: answer.question_part_id,
+    answer_updated_at: answer.updated_at,
+  })
+}
+
+export function gradeSubmission(submissionId: number, version?: string) {
+  return aiAction(`/api/submissions/${submissionId}/grade`, {
+    regrade: Boolean(version),
+    grade_version: version,
+  })
+}
+
+export function gradeAllSubmissions(assignmentId: string, version?: string) {
+  return aiAction(`/api/assignments/${assignmentId}/grade-all`, {
+    regrade: Boolean(version),
+    grade_version: version,
+  })
 }
 
 export async function getSubmissionGrading(submissionId: number) {
@@ -256,12 +311,19 @@ export async function getSubmissionGrading(submissionId: number) {
   return data
 }
 
+export function dismissRemovedQuestion(submissionId: number, questionId: string) {
+  return apiRequest<void>(`/api/submissions/${submissionId}/removed-questions/${questionId}`, {
+    method: 'DELETE',
+  })
+}
+
 export function saveQuestionReview(
   submissionId: number,
   payload: {
     question_part_id: number
+    grade_updated_at?: string | null
     criterion_results: CriterionReview[]
-    final_feedback: string
+    feedback: string
     needs_review: boolean
   },
 ) {
@@ -274,8 +336,8 @@ export function saveQuestionReview(
 export function updateGradingResult(
   gradingResultId: number,
   payload: {
-    final_score?: string | null
-    final_feedback?: string
+    score?: string | null
+    feedback?: string
     needs_review?: boolean
   },
 ) {

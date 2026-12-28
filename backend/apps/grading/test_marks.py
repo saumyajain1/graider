@@ -12,6 +12,7 @@ from apps.assignments.models import Assignment, QuestionPart
 
 from .models import GradingResult, ReferenceAnswer, RubricCriterion, StudentSubmission
 from .services.generation import generate_question_parts
+from .services.mark_scaling import scale_criteria
 from .services.schemas import GeneratedQuestionSetSchema
 from .services.submission_workflow import (
     SubmissionNotReadyError,
@@ -44,6 +45,37 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             description="Defines osmosis.",
             max_points=5,
         )
+
+    def test_no_scored_questions_leave_the_total_blank(self):
+        from .services.submission_workflow import calculate_submission_total
+
+        self.question.delete()
+        self.assertIsNone(calculate_submission_total(self.submission))
+
+    def test_scaling_preserves_feedback_partial_work_and_zero(self):
+        rows = [
+            {"max_points": "6", "score": "4", "feedback": "Keep this"},
+            {"max_points": "4", "score": "3", "feedback": ""},
+        ]
+        scaled = scale_criteria(rows, Decimal("10"), Decimal("5"))
+        self.assertEqual([row["max_points"] for row in scaled], ["3.00", "2.00"])
+        self.assertEqual([row["score"] for row in scaled], ["2.00", "1.50"])
+        self.assertEqual([row["feedback"] for row in scaled], ["Keep this", ""])
+        self.assertEqual(rows[0]["score"], "4")
+        rows[0]["score"] = None
+        rows[1]["score"] = "0"
+        incomplete = scale_criteria(rows, Decimal("20"), Decimal("5"))
+        self.assertEqual([row["max_points"] for row in incomplete], ["1.50", "1.00"])
+        self.assertEqual([row["score"] for row in incomplete], [None, "0.00"])
+
+    def test_fractional_allocations_preserve_full_marks_and_reject_impossible_totals(self):
+        rows = [{"max_points": "1", "score": "1"} for _ in range(3)]
+        scaled = scale_criteria(rows, Decimal("3"), Decimal("1"))
+        self.assertEqual([row["max_points"] for row in scaled], ["0.34", "0.33", "0.33"])
+        self.assertEqual([row["score"] for row in scaled], ["0.34", "0.33", "0.33"])
+        with self.assertRaisesMessage(ValueError, "at least 0.01"):
+            scale_criteria(rows, Decimal("3"), Decimal("0.02"))
+        self.assertEqual(rows[0]["score"], "1")
 
     def test_question_total_is_required_and_positive_but_context_is_unscored(self):
         url = reverse("question-list", args=[self.assignment.id])
@@ -85,10 +117,24 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             result = generate_question_parts(self.assignment)
         self.assertEqual(sum(part.max_marks for part in result.parts), 8)
         self.assertIn(self.assignment.raw_assignment_text, parse.call_args.kwargs["user_prompt"])
-        self.assertIn("distribute its remaining marks", parse.call_args.kwargs["system_prompt"])
+        self.assertIn("Never estimate or distribute marks", parse.call_args.kwargs["system_prompt"])
 
-    def test_generated_questions_reject_missing_zero_and_nonfinite_totals(self):
-        for marks in (None, 0, -1, float("nan"), float("inf"), 1.234):
+    def test_generated_questions_flag_missing_marks_and_reject_invalid_totals(self):
+        draft = GeneratedQuestionSetSchema(parts=[{"text": "Question"}]).parts[0]
+        self.assertIsNone(draft.max_marks)
+        self.assertTrue(draft.uncertainty_reason)
+        unclear = GeneratedQuestionSetSchema(
+            parts=[
+                {
+                    "text": "Question",
+                    "max_marks": 8,
+                    "marks_uncertain": True,
+                    "uncertainty_reason": "Could be 3 or 8.",
+                }
+            ]
+        ).parts[0]
+        self.assertIsNone(unclear.max_marks)
+        for marks in (0, -1, float("nan"), float("inf"), 1.234):
             with self.subTest(marks=marks), self.assertRaises(ValidationError):
                 GeneratedQuestionSetSchema(parts=[{"text": "Question", "max_marks": marks}])
 
@@ -121,10 +167,8 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
         self.ai_outputs["rubric_generation"] = {
             "criteria": [{"title": "Wrong", "description": "Wrong total", "max_points": 4}]
         }
-        response = self.client.post(
-            reverse("rubric-generate", args=[self.assignment.id]),
-            {"replace_existing": True},
-            format="json",
+        response = self.confirm_replacement(
+            reverse("rubric-generate", args=[self.assignment.id]), {"replace_existing": True}
         )
         self.assertEqual(response.status_code, 202)
         self.drain_jobs()
@@ -181,8 +225,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            ai_score=0,
-            final_score=None,
+            score=0,
         )
         response = self.client.get(reverse("assignment-export-csv", args=[self.assignment.id]))
         import csv

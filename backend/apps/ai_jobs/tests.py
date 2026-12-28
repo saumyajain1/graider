@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.test import APIClient
@@ -14,11 +13,14 @@ from rest_framework.test import APIClient
 from apps.assignments.models import Assignment, QuestionPart
 from apps.grading.models import (
     GradingResult,
+    LLMQuotaLock,
     LLMUsage,
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
+    SubmissionAnswerPart,
 )
+from apps.grading.services.saved_work import ConfirmationRequired, impact_version
 
 from .models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
 from .services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
@@ -77,13 +79,25 @@ class JobFixtures:
     def enqueue(self, operation=AIJob.Operation.GRADE, **kwargs):
         if operation == AIJob.Operation.QUESTIONS:
             kwargs.setdefault("options", {"replace_existing": True})
-        return enqueue_job(
-            owner=self.owner,
-            operation=operation,
-            assignment_id=self.assignment.id,
-            **({"submission_id": self.submission.id} if operation == AIJob.Operation.GRADE else {}),
-            **kwargs,
-        )[0]
+
+        def submit(**approval):
+            return enqueue_job(
+                owner=self.owner,
+                operation=operation,
+                assignment_id=self.assignment.id,
+                **(
+                    {"submission_id": self.submission.id}
+                    if operation == AIJob.Operation.GRADE
+                    else {}
+                ),
+                **kwargs,
+                **approval,
+            )[0]
+
+        try:
+            return submit()
+        except ConfirmationRequired as warning:
+            return submit(confirmation_version=warning.detail["version"])
 
     def fail_job(self, job, state=JobState.FAILED):
         job.state = state
@@ -303,19 +317,23 @@ class AdmissionTests(JobFixtures, TestCase):
         result = GradingResult.objects.create(
             submission=self.submission,
             question_part=self.question,
-            ai_score=4,
-            final_score=5,
+            score=5,
             max_score=5,
-            final_feedback="Teacher edit",
+            feedback="Teacher edit",
         )
         self.submission.grading_status = "reviewed"
         self.submission.save()
         with self.assertRaises(JobConflict):
             self.enqueue()
+        with self.assertRaisesMessage(ValidationError, "no saved mapping"):
+            self.enqueue(options={"regrade": True})
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
+        )
         job = self.enqueue(options={"regrade": True})
         result.refresh_from_db()
-        self.assertEqual(result.final_score, 5)
-        self.assertEqual(result.final_feedback, "Teacher edit")
+        self.assertEqual(result.score, 5)
+        self.assertEqual(result.feedback, "Teacher edit")
         self.assertEqual(job.input_snapshot["submission"]["published_results"][0]["id"], result.id)
 
     def test_database_constraints_protect_targets_step_order_and_progress(self):
@@ -432,16 +450,36 @@ class ControlTests(JobFixtures, TestCase):
         self.assertEqual(usage.reserved_tokens, 2500)
         self.assertEqual(step.attempts.count(), 1)
 
-    def test_changed_inputs_supersede_job_and_release_target_without_erasing_checkpoints(self):
-        job = self.fail_job(self.enqueue())
-        self.question.text = "Changed question"
-        self.question.save()
+    def test_retry_discards_saved_work_after_teacher_replaces_an_answer(self):
+        answer = SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="Original answer"
+        )
+        job = self.fail_job(self.enqueue(options={"regrade": True}))
+        self.assertIn("Original answer", str(job.input_snapshot))
+        step = job.steps.first()
+        step.checkpoint = {"text": "Original answer"}
+        step.save()
+        attempt = AIJobAttempt.objects.create(
+            step=step,
+            number=1,
+            claim_token=uuid.uuid4(),
+            state="succeeded",
+            output={"text": "Original answer"},
+        )
+        answer.answer_text = "Teacher correction"
+        answer.save()
         with self.assertRaises(JobConflict):
             retry_job(owner=self.owner, job_id=job.id)
         job.refresh_from_db()
+        step.refresh_from_db()
+        attempt.refresh_from_db()
+        answer.refresh_from_db()
         self.assertEqual(job.state, JobState.SUPERSEDED)
         self.assertFalse(job.targets.filter(active=True).exists())
-        self.assertEqual(job.steps.count(), 2)
+        self.assertNotIn("Original answer", str(job.input_snapshot))
+        self.assertEqual(step.checkpoint, {})
+        self.assertEqual(attempt.output, {})
+        self.assertEqual(answer.answer_text, "Teacher correction")
 
     def test_deleted_submission_is_retained_as_superseded_diagnostic(self):
         job = self.fail_job(self.enqueue())
@@ -510,18 +548,21 @@ class ControlTests(JobFixtures, TestCase):
             submission=self.submission,
             question_part=self.question,
             max_score=5,
-            final_score=3,
-            final_feedback="Original",
+            score=3,
+            feedback="Original",
         )
-        failed = self.fail_job(self.enqueue())
-        result.final_feedback = "Teacher revised this after job admission"
-        result.final_score = 5
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="4"
+        )
+        failed = self.fail_job(self.enqueue(options={"regrade": True}))
+        result.feedback = "Teacher revised this after job admission"
+        result.score = 5
         result.save()
         with self.assertRaises(JobConflict):
             retry_job(owner=self.owner, job_id=failed.id)
         result.refresh_from_db()
-        self.assertEqual(result.final_score, 5)
-        self.assertEqual(result.final_feedback, "Teacher revised this after job admission")
+        self.assertEqual(result.score, 5)
+        self.assertEqual(result.feedback, "Teacher revised this after job admission")
 
     def test_one_stale_batch_child_does_not_strand_another_paused_child(self):
         second = self.make_submission("Student Two")
@@ -559,11 +600,15 @@ class JobAPITests(JobFixtures, TestCase):
     def test_list_and_detail_show_owned_metadata_without_inputs_or_checkpoints(self):
         self.assignment.teacher = self.other
         self.assignment.save()
+        options = {"replace_existing": True, "use_pdf": False}
         foreign = enqueue_job(
             owner=self.other,
             operation="questions",
             assignment_id=self.assignment.id,
-            options={"replace_existing": True},
+            options=options,
+            confirmation_version=impact_version(
+                list(self.assignment.question_parts.all()), "replace", options
+            ),
         )[0]
         response = self.client.get("/api/ai/jobs/")
         self.assertEqual(response.status_code, 200)
@@ -686,44 +731,7 @@ class ConcurrentAdmissionTests(JobFixtures, TransactionTestCase):
         )
 
 
-class MigrationUpgradeTests(TransactionTestCase):
-    def test_additive_upgrade_preserves_existing_accounts_assignment_grades_and_usage(self):
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        executor.migrate([("ai_jobs", None)])
-        try:
-            user = get_user_model().objects.create_user(email="upgrade@example.test")
-            assignment = Assignment.objects.create(
-                teacher=user, title="Existing assignment", source_file="existing/file.txt"
-            )
-            question = QuestionPart.objects.create(
-                assignment=assignment, part_key="Q1", text="Question", max_marks=5
-            )
-            submission = StudentSubmission.objects.create(
-                assignment=assignment, student_name="Existing student", total_score=4
-            )
-            result = GradingResult.objects.create(
-                submission=submission,
-                question_part=question,
-                max_score=5,
-                ai_score=3,
-                final_score=4,
-                final_feedback="Existing teacher feedback",
-                criterion_results=[{"title": "Existing criterion"}],
-            )
-            usage = LLMUsage.objects.create(
-                user=user, operation="submission_grading", model="existing-model", total_tokens=200
-            )
-            MigrationExecutor(connection).migrate(latest)
-            self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
-            assignment.refresh_from_db()
-            result.refresh_from_db()
-            usage.refresh_from_db()
-            self.assertEqual(assignment.source_file.name, "existing/file.txt")
-            self.assertEqual(result.final_score, 4)
-            self.assertEqual(result.final_feedback, "Existing teacher feedback")
-            self.assertEqual(result.criterion_results, [{"title": "Existing criterion"}])
-            self.assertEqual(usage.total_tokens, 200)
-            self.assertTrue(AIJobCoordinator.objects.filter(pk=1).exists())
-        finally:
-            MigrationExecutor(connection).migrate(latest)
+class InitialDatabaseTests(TestCase):
+    def test_fresh_database_has_both_worker_locks(self):
+        self.assertTrue(LLMQuotaLock.objects.filter(pk=1).exists())
+        self.assertTrue(AIJobCoordinator.objects.filter(pk=1).exists())

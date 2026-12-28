@@ -88,7 +88,7 @@ class ReplacementSourceTests(APITestCase):
         )
 
     def test_preview_checks_type_size_and_teacher_access(self):
-        with override_settings(GRAIDER_MAX_UPLOAD_BYTES=2):
+        with override_settings(GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES=2):
             self.assertEqual(
                 self.client.post(
                     self.preview, {"source_file": self.upload()}, format="multipart"

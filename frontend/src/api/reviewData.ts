@@ -33,7 +33,12 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
       (answer) =>
         record(answer) &&
         typeof answer.question_part_id === 'number' &&
-        typeof answer.extracted_answer_text === 'string',
+        typeof answer.answer_text === 'string' &&
+        typeof answer.updated_at === 'string' &&
+        typeof answer.extraction_reason === 'string' &&
+        ['', 'readable', 'partial', 'blank', 'unreadable'].includes(
+          String(answer.extraction_status),
+        ),
     ) &&
     Array.isArray(value.questions) &&
     value.questions.every(
@@ -61,19 +66,16 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
         record(result) &&
         typeof result.question_part_id === 'number' &&
         typeof result.max_score === 'string' &&
-        typeof result.final_feedback === 'string' &&
-        score(result.ai_score) &&
-        score(result.final_score) &&
+        typeof result.feedback === 'string' &&
+        score(result.score) &&
         Array.isArray(result.criterion_results) &&
         result.criterion_results.every(
           (row) =>
             criterion(row) &&
             record(row) &&
             typeof row.criterion_id === 'number' &&
-            score(row.ai_score) &&
-            score(row.final_score) &&
-            typeof row.ai_feedback === 'string' &&
-            typeof row.final_feedback === 'string',
+            score(row.score) &&
+            typeof row.feedback === 'string',
         ),
     )
   )

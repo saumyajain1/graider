@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("assignments", "0001_initial"),
-        ("grading", "0002_criterion_results"),
+        ("grading", "0001_initial"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -99,8 +99,7 @@ class Migration(migrations.Migration):
                 (
                     "assignment",
                     models.ForeignKey(
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
+                        on_delete=django.db.models.deletion.CASCADE,
                         to="assignments.assignment",
                     ),
                 ),

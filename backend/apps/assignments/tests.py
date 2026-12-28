@@ -124,7 +124,7 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         assignment = Assignment.objects.get()
         self.assertEqual(assignment.raw_assignment_text, "Question 1: Explain osmosis.")
 
-    def test_create_assignment_from_pdf_upload_extracts_text(self):
+    def test_pdf_upload_preserves_original_for_explicit_extraction(self):
         upload = SimpleUploadedFile(
             "assignment.pdf",
             build_pdf("Question 1: Define opportunity cost."),
@@ -142,7 +142,9 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
 
         self.assertEqual(response.status_code, 201)
         assignment = Assignment.objects.get()
-        self.assertIn("Question 1: Define opportunity cost.", assignment.raw_assignment_text)
+        self.assertEqual(assignment.raw_assignment_text, "")
+        self.assertTrue(response.data["uses_pdf"])
+        self.ai_provider.assert_not_called()
 
     def test_create_assignment_rejects_unsupported_upload(self):
         upload = SimpleUploadedFile(
@@ -224,6 +226,210 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Assignment.objects.filter(id=assignment.id).exists())
+
+    def test_flagged_context_and_unmarked_questions_need_separate_saved_approvals(self):
+        assignment = Assignment.objects.create(
+            teacher=self.user, title="Draft", raw_assignment_text="42"
+        )
+        self.ai_outputs["question_generation"] = {
+            "parts": [
+                {
+                    "part_type": "context",
+                    "text": "Use these values:\n42",
+                    "parent_key": "A",
+                    "uncertainty_reason": "Check the value.",
+                },
+                {"text": "Explain the result.", "parent_key": "A", "source_label": "1"},
+                {"text": "Explain again.", "max_marks": 2.5, "source_label": "2"},
+            ]
+        }
+        response = self.client.post(
+            reverse("question-generate", args=[assignment.id]), {}, format="json"
+        )
+        self.assertEqual(response.status_code, 202)
+        self.drain_jobs()
+        self.ai_provider.assert_called_once()
+        context, question, clear = assignment.question_parts.all()
+        self.assertEqual(context.text, "Use these values:\n42")
+        self.assertIsNone(context.max_marks)
+        self.assertIsNone(question.max_marks)
+        self.assertTrue(question.uncertainty_reason)
+        self.assertEqual(str(clear.max_marks), "2.50")
+        self.assertFalse(clear.approval_pending)
+        self.assertEqual(assignment.workflow_status, "draft")
+        approve = reverse("question-approve", args=[question.pk])
+        url = reverse("question-detail", args=[question.pk])
+        stamp = {"updated_at": question.updated_at.isoformat()}
+        self.assertEqual(self.client.post(approve, stamp, format="json").status_code, 400)
+        response = self.client.patch(
+            url,
+            {
+                "text": "Explain the trend.",
+                "max_marks": "3",
+                "teacher_approved": True,
+                "uncertainty_reason": "",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["teacher_approved"])
+        self.assertTrue(response.data["uncertainty_reason"])
+        self.assertEqual(self.client.post(approve, stamp, format="json").status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                approve, {"updated_at": response.data["updated_at"]}, format="json"
+            ).status_code,
+            200,
+        )
+        for endpoint in ["reference-answer-list", "rubric-list", "submission-list"]:
+            self.assertEqual(
+                self.client.get(reverse(endpoint, args=[assignment.id])).status_code, 400
+            )
+        refs = reverse("reference-answer-generate", args=[assignment.id])
+        self.assertEqual(self.client.post(refs, {}, format="json").status_code, 400)
+        context_url = reverse("question-approve", args=[context.pk])
+        self.client.force_authenticate(self.other_user)
+        context_stamp = {"updated_at": context.updated_at.isoformat()}
+        self.assertEqual(
+            self.client.post(context_url, context_stamp, format="json").status_code, 404
+        )
+        self.client.force_authenticate(self.user)
+        self.assertEqual(
+            self.client.post(context_url, context_stamp, format="json").status_code, 200
+        )
+        self.assertEqual(assignment.workflow_status, "questions_ready")
+        self.ai_outputs["reference_answer"] = {"answer_text": "Sample"}
+        self.assertEqual(self.client.post(refs, {}, format="json").status_code, 202)
+        self.drain_jobs()
+        prompt = self.ai_provider.call_args_list[1].kwargs["user_prompt"]
+        self.assertIn("Explain the trend.", prompt)
+        self.assertIn("Use these values:\n42", prompt)
+        response = self.client.patch(url, {"text": "Changed again."}, format="json")
+        self.assertFalse(response.data["teacher_approved"])
+        self.assertEqual(
+            self.client.get(reverse("assignment-detail", args=[assignment.id])).data[
+                "approval_pending"
+            ],
+            True,
+        )
+
+    def test_flagged_items_block_grading_and_student_review_even_with_saved_answers(self):
+        from apps.grading.models import StudentSubmission
+
+        assignment = Assignment.objects.create(teacher=self.user, title="Exam")
+        QuestionPart.objects.create(
+            assignment=assignment,
+            part_key="Q1",
+            text="Compute x.",
+            max_marks=2,
+            created_by_ai=True,
+            uncertainty_reason="Check the exponent.",
+        )
+        student = StudentSubmission.objects.create(
+            assignment=assignment, student_name="Morgan", raw_response_text="42"
+        )
+        for route in ("submission-detail", "submission-grading"):
+            self.assertEqual(self.client.get(reverse(route, args=[student.pk])).status_code, 400)
+        for route in ("submission-grade", "submission-finalize"):
+            self.assertEqual(
+                self.client.post(reverse(route, args=[student.pk]), {}, format="json").status_code,
+                400,
+            )
+        self.assertFalse(AIJob.objects.exists())
+
+    def test_saved_teacher_text_overrides_pdf_and_existing_drafts_need_confirmation(self):
+        assignment = Assignment.objects.create(
+            teacher=self.user,
+            title="Manual",
+            raw_assignment_text="Edited\n12",
+            source_file="assignments/saved.pdf",
+        )
+        part = QuestionPart.objects.create(
+            assignment=assignment, part_key="Q1", text="Saved draft", max_marks=1
+        )
+        url = reverse("question-generate", args=[assignment.id])
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                url, {"replace_existing": True, "use_pdf": True}, format="json"
+            ).status_code,
+            400,
+        )
+        self.assertFalse(AIJob.objects.exists())
+        self.ai_outputs["question_generation"] = {"parts": [{"text": "New draft", "max_marks": 2}]}
+        self.assertEqual(self.confirm_replacement(url, {"replace_existing": True}).status_code, 202)
+        self.assertTrue(assignment.question_parts.filter(id=part.pk).exists())
+        self.drain_jobs()
+        self.assertIsNone(self.ai_provider.call_args.kwargs["pdf_key"])
+        self.assertIn("Edited\n12", self.ai_provider.call_args.kwargs["user_prompt"])
+        self.assertEqual(assignment.question_parts.get().text, "New draft")
+
+    def test_approval_requires_an_explicit_action_even_with_a_complete_question(self):
+        assignment = Assignment.objects.create(teacher=self.user, title="Unclear")
+        question = QuestionPart.objects.create(
+            assignment=assignment,
+            part_key="Q1",
+            text="Check 2x",
+            max_marks=5,
+            uncertainty_reason="The exponent is unclear.",
+            created_by_ai=True,
+        )
+        updated = self.client.patch(
+            reverse("question-detail", args=[question.id]), {"text": "Check 2²."}, format="json"
+        )
+        self.assertFalse(updated.data["teacher_approved"])
+        self.assertEqual(
+            self.client.get(reverse("reference-answer-list", args=[assignment.id])).status_code, 400
+        )
+        stamp = {"updated_at": updated.data["updated_at"]}
+        self.assertEqual(
+            self.client.post(
+                reverse("question-approve", args=[question.pk]), stamp, format="json"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(reverse("reference-answer-list", args=[assignment.id])).status_code, 200
+        )
+
+    def test_context_only_extraction_does_not_replace_saved_questions(self):
+        assignment = Assignment.objects.create(
+            teacher=self.user, title="Old", raw_assignment_text="Extract."
+        )
+        part = QuestionPart.objects.create(
+            assignment=assignment, part_key="Q1", text="Keep this question", max_marks=3
+        )
+        self.ai_outputs["question_generation"] = {
+            "parts": [{"part_type": "context", "text": "Header only"}]
+        }
+        response = self.confirm_replacement(
+            reverse("question-generate", args=[assignment.pk]), {"replace_existing": True}
+        )
+        self.assertEqual(response.status_code, 202)
+        self.drain_jobs()
+        self.ai_provider.assert_called_once()
+        self.assertEqual(assignment.question_parts.get().id, part.id)
+        self.assertNotEqual(AIJob.objects.get().state, "succeeded")
+
+    def test_text_upload_preserves_number_lines_and_does_not_extract_on_save(self):
+        response = self.client.post(
+            reverse("assignment-list"),
+            {
+                "title": "Numbers",
+                "source_file": SimpleUploadedFile("quiz.txt", b"Find\n7\n42\nExplain."),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["raw_assignment_text"], "Find\n7\n42\nExplain.")
+        assignment = Assignment.objects.get()
+        self.client.patch(
+            reverse("assignment-detail", args=[assignment.id]),
+            {"raw_assignment_text": "Updated\n5"},
+            format="json",
+        )
+        self.assertFalse(assignment.question_parts.exists())
+        self.ai_provider.assert_not_called()
 
     def test_generate_questions_with_mocked_llm(self):
         assignment = Assignment.objects.create(

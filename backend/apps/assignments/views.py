@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -10,17 +11,21 @@ from rest_framework.views import APIView
 from apps.ai_jobs.admission import background_response
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
+from apps.ai_jobs.services import lock_coordinator
+from apps.grading.services import saved_work
 from apps.uploads import delete_upload_after_commit, private_file_response
 from config.schema import api_schema
 
 from .models import Assignment, QuestionPart
 from .serializers import (
     AssignmentSerializer,
+    QuestionApprovalSerializer,
     QuestionGenerateSerializer,
     QuestionPartSerializer,
     QuestionReorderSerializer,
     SourcePreviewResponseSerializer,
     SourcePreviewSerializer,
+    UploadLimitsSerializer,
 )
 
 
@@ -41,11 +46,24 @@ class TeacherScopedView(APIView):
             teacher=self.request.user,
         )
 
-    def get_question(self, question_id):
+    def get_question(self, question_id, *, lock=False):
         return get_object_or_404(
-            QuestionPart.objects.select_related("assignment", "assignment__teacher"),
+            QuestionPart.objects.select_for_update()
+            if lock
+            else QuestionPart.objects.select_related("assignment", "assignment__teacher"),
             id=question_id,
             assignment__teacher=self.request.user,
+        )
+
+
+@extend_schema_view(get=api_schema(response=UploadLimitsSerializer))
+class UploadLimitsView(TeacherScopedView):
+    def get(self, request):
+        return Response(
+            {
+                "assignment_bytes": settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
+                "submission_bytes": settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+            }
         )
 
 
@@ -97,8 +115,12 @@ class AssignmentDetailView(TeacherScopedView):
         return Response(AssignmentSerializer(assignment, context={"request": request}).data)
 
     def delete(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
         with transaction.atomic():
+            # Serialize cascade collection with admission, checkpoints and publication.
+            lock_coordinator()
+            assignment = get_object_or_404(
+                Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+            )
             delete_upload_after_commit(assignment.source_file)
             for submission in assignment.submissions.all():
                 delete_upload_after_commit(submission.response_file)
@@ -151,6 +173,7 @@ class QuestionListCreateView(TeacherScopedView):
 @extend_schema_view(
     post=api_schema(
         request=QuestionGenerateSerializer,
+        protects_work=True,
         response=JobDetailSerializer,
         code=202,
         ai=True,
@@ -170,25 +193,61 @@ class QuestionGenerateView(TeacherScopedView):
 
 
 @extend_schema_view(
-    patch=api_schema(request=QuestionPartSerializer, response=QuestionPartSerializer),
-    delete=api_schema(code=204),
+    patch=api_schema(
+        request=QuestionPartSerializer, response=QuestionPartSerializer, protects_work=True
+    ),
+    delete=api_schema(code=204, protects_work=True),
 )
 class QuestionDetailView(TeacherScopedView):
     parser_classes = [JSONParser]
 
+    @transaction.atomic
     def patch(self, request, question_id):
-        question = self.get_question(question_id)
+        saved_work.lock_assignment(self.get_question(question_id).assignment_id)
+        question = self.get_question(question_id, lock=True)
         serializer = QuestionPartSerializer(question, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        affected = saved_work.protect_question(request, question, serializer.validated_data)
         question = serializer.save()
+        if affected is not None:
+            saved_work.refresh_totals(question.assignment, affected)
         return Response(QuestionPartSerializer(question).data)
 
+    @transaction.atomic
     def delete(self, request, question_id):
-        question = self.get_question(question_id)
-        assignment = question.assignment
-        question.delete()
+        assignment = saved_work.lock_assignment(self.get_question(question_id).assignment_id)
+        question = self.get_question(question_id, lock=True)
+        saved_work.confirm_change(request, [question], "delete")
+        affected = saved_work.remove_work(assignment, [question])
+        saved_work.refresh_totals(assignment, affected)
         normalize_question_order(assignment)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    post=api_schema(request=QuestionApprovalSerializer, response=QuestionPartSerializer)
+)
+class QuestionApprovalView(TeacherScopedView):
+    parser_classes = [JSONParser]
+
+    @transaction.atomic
+    def post(self, request, question_id):
+        question = self.get_question(question_id, lock=True)
+        serializer = QuestionApprovalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if question.updated_at != serializer.validated_data["updated_at"]:
+            return Response(
+                {"detail": "This item changed. Reload and review it before approving."}, status=409
+            )
+        if not question.uncertainty_reason:
+            return Response({"detail": "Only flagged items need approval."}, status=400)
+        if question.part_type == QuestionPart.PartType.QUESTION and not question.max_marks:
+            return Response(
+                {"detail": "Enter and save positive marks before approving."}, status=400
+            )
+        question.teacher_approved = True
+        question.save(update_fields=("teacher_approved", "updated_at"))
+        return Response(QuestionPartSerializer(question).data)
 
 
 @extend_schema_view(
@@ -231,12 +290,20 @@ class AssignmentSourcePreviewView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, assignment_id):
-        from .services import extract_text_from_uploaded_file
+        from .services import extract_assignment_source
 
         self.get_assignment(assignment_id)
         serializer = SourcePreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        text, notes = extract_text_from_uploaded_file(serializer.validated_data["source_file"])
+        upload = serializer.validated_data["source_file"]
+        text, notes = extract_assignment_source(upload)
+        if upload.name.lower().endswith(".pdf"):
+            return Response(
+                {
+                    "extracted_text": "",
+                    "ingestion_notes": "Save the PDF, then choose Extract from PDF on Questions to review editable drafts.",
+                }
+            )
         if not text.strip():
             return Response(
                 {"detail": notes or "No extractable text was found in this file."}, status=400

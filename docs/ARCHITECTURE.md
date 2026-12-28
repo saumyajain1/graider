@@ -51,7 +51,11 @@ Local Docker replaces Neon with persistent SQLite and upload volumes. Source dev
 | Publication              | Compare current inputs, protect teacher edits and commit complete results              | [publication.py](../backend/apps/ai_jobs/publication.py)                                                 |
 | Container lifecycle      | Apply migrations, check settings, supervise web and worker                             | [start.sh](../backend/start.sh), [supervisor.py](../backend/supervisor.py)                               |
 
-Manual edits, imports, file extraction and exports are ordinary HTTP operations. AI action handlers only admit work; they never run the provider request inline. Generated OpenAPI uses runtime serializers plus declarations on custom views. Swagger UI is public, but its API actions retain normal session, CSRF, ownership and quota checks.
+Manual edits, imports, TXT decoding and exports are ordinary HTTP operations. AI action handlers only admit work; they never run the provider request inline. Generated OpenAPI uses runtime serializers plus declarations on custom views. Swagger UI is public, but its API actions retain normal session, CSRF, ownership and quota checks.
+
+### Document processing
+
+The assignment editor keeps the source separate from the editable question set. Explicit PDF extraction sends the full file to OpenAI in one request for scored questions and shared context. The teacher approves uncertain items individually. The API checks this again before grading. Uncertain student work proceeds to scoring with its extraction reason stored separately. A single mapping request handles the student PDF or text. Each scored question then gets its own grading input with mapped text, shared context, reference and rubric. Regrades reuse saved mappings. No original PDF is included in a scoring request.
 
 ## Frontend state and API contracts
 
@@ -86,20 +90,30 @@ erDiagram
 
 `QuestionPart` separates scored questions from unscored shared context. Internal keys are unique per assignment; displayed question numbers are separate labels. A question has one reference answer and multiple rubric criteria. Each submission has mapped answers and a result per scored question.
 
-`GradingResult` stores separate AI/final scores and feedback, plus a JSON snapshot of rubric criteria and their individual scores. Totals use decimal arithmetic. The snapshot preserves the rubric used for a published result when live criteria later change. It is not a full revision/audit history.
+`SubmissionAnswerPart` holds the current answer for each question, plus separate extraction status and reason. The original file stays private. The list endpoint aggregates counts and scores without loading response bodies or file links. The teacher-scoped detail endpoint provides the actual work. The three table counts are independent. Extraction looks for a transcription reason, grading counts unresolved review flags, and stale combines changed grade inputs with removed-question notices. The browser remembers the table view in the signed-in session.
+
+`GradingResult` has one current score and feedback per criterion, one calculated question score and one overall feedback field. Decimal arithmetic preserves zeros and incomplete totals. Its rubric snapshot preserves the marking scheme used at publication. Input fingerprints let review compare that grade with the current marking guide. Deleted-question notices live on the submission so they survive removal. An explicit regrade checks grade versions and cannot overwrite a newer teacher save.
+
+Each editable math field is one string, including line breaks and LaTeX delimiters. The teacher API checks delimiters. AI mapping keeps readable fragments with a reason when notation is damaged. Only the React renderer invokes KaTeX, with trust disabled and a fallback per expression. Grading reads the original string directly.
 
 Job records have distinct roles:
 
-| Record             | Stored information and constraint                                                                                                               |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AIJob`            | Owner, operation, immutable input snapshot/fingerprint, versions, progress, safe error and result reference. A batch groups child student jobs. |
-| `AIJobTarget`      | One active job per affected target, preventing overlap between single and bulk actions.                                                         |
-| `AIJobStep`        | Ordered unit of work, checkpoint, current claim token and expiring lease.                                                                       |
-| `AIJobAttempt`     | Dispatch outcome, saved provider response and linked usage record for each attempt.                                                             |
-| `LLMUsage`         | Token reservation/actual usage and outcome, retained independently of job cleanup.                                                              |
-| `AIJobCoordinator` | Singleton row locked during short scheduling/admission/accounting transitions to coordinate concurrent processes.                               |
+| Record             | Stored information and constraint                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AIJob`            | Owner, operation, frozen inputs during execution, fingerprint, versions, progress, safe error and result reference. A batch groups child student jobs. |
+| `AIJobTarget`      | One active job per affected target, preventing overlap between single and bulk actions.                                                                |
+| `AIJobStep`        | Ordered unit of work, checkpoint, current claim token and expiring lease.                                                                              |
+| `AIJobAttempt`     | Dispatch outcome, recoverable provider output and linked usage record for each attempt.                                                                |
+| `LLMUsage`         | Token reservation/actual usage and outcome, retained independently of job cleanup.                                                                     |
+| `AIJobCoordinator` | Singleton row locked during short scheduling/admission/accounting transitions to coordinate concurrent processes.                                      |
 
 Original files remain in a private bucket under separate assignment, submission and import prefixes. One bucket is sufficient: access checks depend on the owning teacher, not a public bucket or predictable filename. The S3/AWS environment names come from the compatible storage client. They do not require an AWS account. File download endpoints authenticate the teacher before returning content.
+
+### How long job content lasts
+
+For each operation, publication and cleanup run in the same transaction. If a write fails, rollback preserves the previously published work and the checkpoint needed to retry. On success or supersession, the worker clears job inputs, including previous mapped answers used for regrading, step checkpoints and attempt outputs. Safe display options and progress remain. Retryable work retains checkpoints so a restart can reuse a response. Retry compares the saved inputs with current work before resuming.
+
+Assignment deletion takes the same coordinator lock as admission and publication. It cascades through batch and individual jobs, targets, steps and attempts. A late provider response may settle usage but cannot recreate the assignment. Usage is independent of the assignment. Original upload deletion is scheduled after commit. See [storage and backup boundaries](SETUP.md#assignment-deletion-and-ai-job-retention).
 
 ## Background execution at a lower level
 
@@ -142,7 +156,7 @@ The coordinator lock and constraints protect global concurrency and quota reserv
 | Atomic publication                                | Private checkpoints never expose half of a student's replacement grade. Previous results remain visible during regrading.                                                                    |
 | Explicit linking and teacher review               | Matching emails never merge accounts automatically. AI proposes marks/feedback; teachers can edit and must satisfy completeness checks before finalization.                                  |
 | Versioned checkpoints and conservative retries    | Recover known saved work; require acknowledgement when another request may incur a duplicate charge. This is not an exactly-once guarantee for an external provider.                         |
-| Persistent private files and additive migrations  | Redeployments preserve uploads, accounts and grades. Existing databases are upgraded rather than reset.                                                                                      |
+| Private uploads and fresh database setup          | The initial migrations create the complete schema for this release. Use a new database when replacing the previous demo schema. Subsequent restarts keep data.                               |
 | Build-once image delivery                         | CI validates code, packages static assets and publishes immutable commit tags. Render's hook deploys the passing commit image.                                                               |
 
 ## Authentication and security

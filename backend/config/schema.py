@@ -7,7 +7,15 @@ class APIErrorSerializer(serializers.Serializer):
     detail = serializers.CharField()
 
 
-def api_schema(*, response=None, code=200, request=None, ai=False, **kwargs):
+class SavedWorkConflictSerializer(APIErrorSerializer):
+    action = serializers.ChoiceField(
+        choices=("delete", "context", "marks", "replace", "rubric", "criterion", "regenerate"),
+        required=False,
+    )
+    version = serializers.CharField(required=False, allow_blank=True)
+
+
+def api_schema(*, response=None, code=200, request=None, ai=False, protects_work=False, **kwargs):
     responses = {
         400: OpenApiResponse(
             OpenApiTypes.OBJECT, description="Invalid input: detail or field errors."
@@ -42,4 +50,15 @@ def api_schema(*, response=None, code=200, request=None, ai=False, **kwargs):
             }
         )
     responses.update(kwargs.pop("errors", {}))
+    if protects_work:
+        kwargs["parameters"] = [
+            *kwargs.get("parameters", []),
+            OpenApiParameter(
+                "X-Confirm-Impact",
+                OpenApiTypes.STR,
+                OpenApiParameter.HEADER,
+                description="After teacher confirmation, repeat the same request with the version from the 409 response. Review and confirm again if it changes.",
+            ),
+        ]
+        responses[409] = SavedWorkConflictSerializer
     return extend_schema(request=request, responses=responses, **kwargs)

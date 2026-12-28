@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.assignments.models import QuestionPart
+from apps.assignments.serializers import validate_math
 from apps.uploads import file_api_url
 
 from .models import (
@@ -16,7 +17,16 @@ from .models import (
 from .services.submission_workflow import criterion_snapshots
 
 
+def require_content(value):
+    if not value.strip():
+        raise serializers.ValidationError("Enter readable text.")
+
+
 class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
+    answer_text = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
+
     class Meta:
         model = ReferenceAnswer
         fields = ("id", "answer_text", "source")
@@ -24,6 +34,10 @@ class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
 
 
 class RubricCriterionWriteSerializer(serializers.ModelSerializer):
+    description = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
+
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"))
 
     def validate(self, attrs):
@@ -102,7 +116,9 @@ class RubricQuestionSerializer(serializers.Serializer):
 
 class ReferenceAnswerCreateSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
-    answer_text = serializers.CharField()
+    answer_text = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
 
     def validate_question_part_id(self, value):
         assignment = self.context["assignment"]
@@ -116,7 +132,9 @@ class ReferenceAnswerCreateSerializer(serializers.Serializer):
 class RubricCriterionCreateSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
     title = serializers.CharField(max_length=255)
-    description = serializers.CharField()
+    description = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math, require_content]
+    )
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"))
 
     def validate(self, attrs):
@@ -140,7 +158,37 @@ class RubricCriterionCreateSerializer(serializers.Serializer):
         return value
 
 
+class SubmissionSummarySerializer(serializers.ModelSerializer):
+    has_grades = serializers.BooleanField(read_only=True)
+    extraction_count = serializers.IntegerField(read_only=True)
+    grading_count = serializers.IntegerField(read_only=True)
+    stale_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = StudentSubmission
+        fields = (
+            "id",
+            "student_name",
+            "student_identifier",
+            "grading_status",
+            "total_score",
+            "upload_source",
+            "created_at",
+            "finalized_at",
+            "has_grades",
+            "extraction_count",
+            "grading_count",
+            "stale_count",
+        )
+        read_only_fields = fields
+
+
 class StudentSubmissionSerializer(serializers.ModelSerializer):
+    has_grades = serializers.SerializerMethodField()
+
+    def get_has_grades(self, submission) -> bool:
+        return submission.pk is not None and submission.grading_results.exists()
+
     response_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     response_file_url = serializers.SerializerMethodField()
     response_filename = serializers.SerializerMethodField()
@@ -159,6 +207,8 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
             "ingestion_notes",
             "upload_source",
             "grading_status",
+            "has_grades",
+            "removed_questions",
             "total_score",
             "last_error",
             "finalized_at",
@@ -173,6 +223,8 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
             "ingestion_notes",
             "upload_source",
             "grading_status",
+            "has_grades",
+            "removed_questions",
             "total_score",
             "last_error",
             "finalized_at",
@@ -211,8 +263,17 @@ class SubmissionImportSerializer(serializers.ModelSerializer):
 class SubmissionCreateSerializer(serializers.Serializer):
     student_name = serializers.CharField(max_length=255)
     student_identifier = serializers.CharField(max_length=255, allow_blank=True, required=False)
-    raw_response_text = serializers.CharField(allow_blank=True, required=False)
+    raw_response_text = serializers.CharField(
+        allow_blank=True, required=False, trim_whitespace=False
+    )
     response_file = serializers.FileField(required=False, allow_null=True)
+
+
+class MappedAnswerEditSerializer(serializers.Serializer):
+    answer_text = serializers.CharField(
+        allow_blank=True, trim_whitespace=False, validators=[validate_math]
+    )
+    updated_at = serializers.DateTimeField()
 
 
 class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
@@ -231,7 +292,9 @@ class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
             "source_label",
             "display_label",
             "question_text",
-            "extracted_answer_text",
+            "answer_text",
+            "extraction_status",
+            "extraction_reason",
             "mapping_confidence",
             "created_at",
             "updated_at",
@@ -243,13 +306,35 @@ class CriterionResultSerializer(serializers.Serializer):
     title = serializers.CharField()
     description = serializers.CharField()
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2)
-    ai_score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
-    final_score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
-    ai_feedback = serializers.CharField(allow_blank=True)
-    final_feedback = serializers.CharField(allow_blank=True)
+    score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
+    feedback = serializers.CharField(allow_blank=True)
 
 
 class GradingResultSerializer(serializers.ModelSerializer):
+    stale_reasons = serializers.SerializerMethodField()
+
+    def get_stale_reasons(self, result) -> list[str]:
+        if not result.grading_inputs:
+            return result.stale_changes
+        from apps.ai_jobs import snapshots
+        from apps.ai_jobs.recipes import grade_fingerprints
+
+        if "grading_configuration" not in self.context:
+            self.context["grading_configuration"] = snapshots.ai_configuration()[
+                "submission_grading"
+            ]
+        current = grade_fingerprints(
+            result.question_part,
+            self.context["grading_configuration"],
+            snapshots.PROMPT_VERSION,
+        )
+        reasons = list(result.stale_changes)
+        for key, value in result.grading_inputs.items():
+            reason = key + " changed"
+            if current.get(key) != value and reason not in reasons:
+                reasons.append(reason)
+        return reasons
+
     criterion_results = CriterionResultSerializer(many=True, read_only=True)
     question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)
     part_key = serializers.CharField(source="question_part.part_key", read_only=True)
@@ -266,11 +351,11 @@ class GradingResultSerializer(serializers.ModelSerializer):
             "source_label",
             "display_label",
             "question_text",
-            "ai_score",
-            "final_score",
+            "score",
             "max_score",
-            "ai_feedback",
-            "final_feedback",
+            "teacher_edited",
+            "stale_reasons",
+            "feedback",
             "criterion_results",
             "reasoning_summary",
             "confidence_score",
@@ -282,32 +367,32 @@ class GradingResultSerializer(serializers.ModelSerializer):
 
 class CriterionReviewSerializer(serializers.Serializer):
     criterion_id = serializers.IntegerField()
-    final_score = serializers.DecimalField(
-        max_digits=6, decimal_places=2, allow_null=True, min_value=0
+    score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True, min_value=0)
+    feedback = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math], allow_blank=True
     )
-    final_feedback = serializers.CharField(allow_blank=True)
 
 
 class GradingResultReviewSerializer(serializers.Serializer):
     criterion_results = CriterionReviewSerializer(many=True, required=False, allow_empty=False)
-    final_score = serializers.DecimalField(
+    score = serializers.DecimalField(
         max_digits=6,
         decimal_places=2,
         allow_null=True,
         required=False,
         min_value=0,
     )
-    final_feedback = serializers.CharField(allow_blank=True, required=False)
+    feedback = serializers.CharField(
+        trim_whitespace=False, validators=[validate_math], allow_blank=True, required=False
+    )
     needs_review = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
         result = self.context["grading_result"]
         if "criterion_results" not in attrs:
-            if result.criterion_results and "final_score" in attrs:
+            if result.criterion_results and "score" in attrs:
                 raise serializers.ValidationError(
-                    {
-                        "final_score": "Edit rubric criterion scores; the question total is calculated."
-                    }
+                    {"score": "Edit rubric criterion scores; the question total is calculated."}
                 )
             return attrs
         rows = [
@@ -332,29 +417,27 @@ class GradingResultReviewSerializer(serializers.Serializer):
             )
         for row in rows:
             edit = incoming[row["criterion_id"]]
-            score = edit["final_score"]
+            score = edit["score"]
             if score is not None and score > Decimal(row["max_points"]):
                 raise serializers.ValidationError(
                     {
                         "criterion_results": f"{row['title']}: score cannot exceed {row['max_points']}."
                     }
                 )
-            row["final_score"] = str(score) if score is not None else None
-            row["final_feedback"] = edit["final_feedback"]
+            row["score"] = str(score) if score is not None else None
+            row["feedback"] = edit["feedback"]
         total = (
-            sum(Decimal(row["final_score"]) for row in rows)
-            if all(row["final_score"] is not None for row in rows)
+            sum(Decimal(row["score"]) for row in rows)
+            if all(row["score"] is not None for row in rows)
             else None
         )
-        if "final_score" in attrs and attrs["final_score"] != total:
-            raise serializers.ValidationError(
-                {"final_score": "Total must equal the criterion scores."}
-            )
+        if "score" in attrs and attrs["score"] != total:
+            raise serializers.ValidationError({"score": "Total must equal the criterion scores."})
         attrs["criterion_results"] = rows
-        attrs["final_score"] = total
+        attrs["score"] = total
         return attrs
 
-    def validate_final_score(self, value):
+    def validate_score(self, value):
         grading_result = self.context["grading_result"]
         if value is not None and value > grading_result.max_score:
             raise serializers.ValidationError("Final score cannot exceed the max score.")
@@ -363,13 +446,13 @@ class GradingResultReviewSerializer(serializers.Serializer):
     def normalized_data(self):
         grading_result = self.context["grading_result"]
         return {
-            "final_score": self.validated_data.get(
-                "final_score",
-                grading_result.final_score,
+            "score": self.validated_data.get(
+                "score",
+                grading_result.score,
             ),
-            "final_feedback": self.validated_data.get(
-                "final_feedback",
-                grading_result.final_feedback,
+            "feedback": self.validated_data.get(
+                "feedback",
+                grading_result.feedback,
             )
             or "",
             "needs_review": self.validated_data.get(
@@ -381,6 +464,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
 
 
 class SubmissionQuestionReviewSerializer(GradingResultReviewSerializer):
+    grade_updated_at = serializers.DateTimeField(required=False, allow_null=True)
     question_part_id = serializers.IntegerField()
     criterion_results = CriterionReviewSerializer(many=True, allow_empty=False)
 

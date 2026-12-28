@@ -16,6 +16,10 @@ function getCookie(name: string) {
   return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : null
 }
 
+export function confirmationHeaders(version?: string) {
+  return version ? { 'X-Confirm-Impact': version } : undefined
+}
+
 type RequestOptions = {
   body?: BodyInit | null
   headers?: HeadersInit

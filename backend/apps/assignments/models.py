@@ -91,6 +91,8 @@ class QuestionPart(models.Model):
     )
     display_order = models.PositiveIntegerField(default=0)
     created_by_ai = models.BooleanField(default=False)
+    uncertainty_reason = models.TextField(blank=True)
+    teacher_approved = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -102,6 +104,10 @@ class QuestionPart(models.Model):
                 name="unique_question_part_key_per_assignment",
             )
         ]
+
+    @property
+    def approval_pending(self):
+        return bool(self.uncertainty_reason and not self.teacher_approved)
 
     def __str__(self):
         return f"{self.assignment_id}:{self.part_key}"

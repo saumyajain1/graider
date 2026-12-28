@@ -104,6 +104,7 @@ class StudentSubmission(models.Model):
         choices=GradingStatus.choices,
         default=GradingStatus.PENDING,
     )
+    removed_questions = models.JSONField(default=dict, blank=True)
     total_score = models.DecimalField(
         max_digits=8,
         decimal_places=2,
@@ -146,7 +147,18 @@ class SubmissionAnswerPart(models.Model):
         on_delete=models.CASCADE,
         related_name="submission_answer_parts",
     )
-    extracted_answer_text = models.TextField(blank=True)
+
+    class ExtractionStatus(models.TextChoices):
+        READABLE = "readable", "Readable"
+        PARTIAL = "partial", "Partly readable"
+        BLANK = "blank", "Blank"
+        UNREADABLE = "unreadable", "Unreadable"
+
+    answer_text = models.TextField(blank=True)
+    extraction_status = models.CharField(
+        max_length=12, choices=ExtractionStatus.choices, blank=True
+    )
+    extraction_reason = models.TextField(blank=True)
     mapping_confidence = models.DecimalField(
         max_digits=4,
         decimal_places=2,
@@ -177,11 +189,12 @@ class GradingResult(models.Model):
         on_delete=models.CASCADE,
         related_name="grading_results",
     )
-    ai_score = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
-    final_score = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
+    score = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
     max_score = models.DecimalField(max_digits=6, decimal_places=2)
-    ai_feedback = models.TextField(blank=True)
-    final_feedback = models.TextField(blank=True)
+    stale_changes = models.JSONField(default=list, blank=True)
+    grading_inputs = models.JSONField(default=dict, blank=True)
+    teacher_edited = models.BooleanField(default=False)
+    feedback = models.TextField(blank=True)
     criterion_results = models.JSONField(default=list, blank=True)
     reasoning_summary = models.TextField(blank=True)
     confidence_score = models.DecimalField(

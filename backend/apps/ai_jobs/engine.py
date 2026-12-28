@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -13,6 +14,7 @@ from apps.grading.services.openai_client import (
     LLMGenerationError,
     LLMSpendLimitError,
     LLMTransientError,
+    PDFInputError,
     public_llm_error,
 )
 from apps.grading.services.usage import LLMQuotaExceeded, finish_usage
@@ -22,8 +24,8 @@ from .accounting import ClaimLost, RecipeService, assert_claim
 from .models import ACTIVE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .publication import inputs_match, lock_inputs, publish
 from .recipes import execute_recipe
-from .services import lock_coordinator
-from .snapshots import OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, SNAPSHOT_VERSION
+from .services import clear_job_content, lock_coordinator
+from .snapshots import PROMPT_VERSION, SNAPSHOT_VERSION, output_schema_version
 
 
 def supported(job):
@@ -32,14 +34,18 @@ def supported(job):
         job.version == SNAPSHOT_VERSION
         and snapshot.get("snapshot_version") == SNAPSHOT_VERSION
         and snapshot.get("prompt_version") == PROMPT_VERSION
-        and snapshot.get("output_schema_version") == OUTPUT_SCHEMA_VERSION
+        and snapshot.get("output_schema_version") == output_schema_version(job.operation)
     )
 
 
 def set_state(job, state, code="", message=""):
+    if state == JobState.SUPERSEDED and job.operation == AIJob.Operation.GRADE:
+        message = "Review this submission. Its work or grades changed. The newer results were kept."
     job.state, job.error_code, job.error_message = state, code, message
     job.finished_at = None if state in ACTIVE_STATES else timezone.now()
     job.save(update_fields=("state", "error_code", "error_message", "finished_at", "updated_at"))
+    if state in (JobState.SUCCEEDED, JobState.SUPERSEDED):
+        clear_job_content(job)
     if state not in ACTIVE_STATES:
         job.targets.update(active=False)
     job.steps.exclude(state=JobState.SUCCEEDED).update(
@@ -76,6 +82,8 @@ def refresh_parent(parent_id):
     parent.save(
         update_fields=("completed_steps", "total_steps", "state", "finished_at", "updated_at")
     )
+    if states <= {JobState.SUCCEEDED, JobState.SUPERSEDED}:
+        clear_job_content(parent)
 
 
 def recover_expired(now):
@@ -275,11 +283,25 @@ def heartbeat(claims):
             )
 
 
+def verify_pdf_available(step):
+    key = step.job.input_snapshot.get("pdf_key")
+    if key and step.job.completed_steps + 1 == step.job.total_steps:
+        # Check object availability outside the coordinator transaction. Publication
+        # also rechecks the immutable key against the locked database rows.
+        try:
+            exists = default_storage.exists(key)
+        except Exception:
+            raise PDFInputError() from None
+        if not exists:
+            raise PDFInputError()
+
+
 def run_claim(step_id, token, *, client=None):
     try:
         step = assert_claim(step_id, token)
         metric("step_start", job_id=str(step.job_id), step_id=step.pk, key=step.key)
         output = execute_recipe(step, RecipeService(step, token, client=client))
+        verify_pdf_available(step)
         with transaction.atomic():
             lock_coordinator()
             step = assert_claim(step_id, token)

@@ -1,3 +1,4 @@
+import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -17,8 +18,7 @@ import {
 import type { AIJob } from '../api/jobs'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { AIButton } from '../components/AIButton'
-import { useConfirmation } from '../hooks/useConfirmation'
-import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack, WorkflowContinue } from '../components/WorkflowNavigation'
 import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraftSaves'
@@ -67,9 +67,10 @@ function RubricCriterionEditor({
           aria-label="Criterion title"
           placeholder="Criterion"
         />
-        <input
+        <MathField
+          key={criterion.description}
           value={description}
-          onChange={(event) => setDescription(event.target.value)}
+          onChange={(source) => setDescription(source)}
           className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
           aria-label="Criterion description"
           placeholder="What earns these points?"
@@ -169,7 +170,7 @@ function RubricQuestionSection({
             {group.display_label}
           </p>
           <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
-            {group.question_text}
+            <MathText>{group.question_text}</MathText>
           </h2>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -222,12 +223,12 @@ function RubricQuestionSection({
             aria-label="Criterion title"
             placeholder="Criterion"
           />
-          <input
+          <MathField
             value={newCriterion.description}
-            onChange={(event) =>
+            onChange={(source) =>
               setNewCriterion((current) => ({
                 ...current,
-                description: event.target.value,
+                description: source,
               }))
             }
             className="rounded-2xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-fuchsia-500"
@@ -281,7 +282,7 @@ export function AssignmentRubricPage() {
   const drafts = useDraftSaves()
   const jobs = useAIJobs()
   const bulkJob = jobs.find('rubric', assignmentId)
-  const confirmation = useConfirmation()
+  const { protect, dialog } = useSavedWorkConfirmation()
   const [replacementVersions, setReplacementVersions] = useState<Record<number, number>>({})
   const [generationMessage, setGenerationMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -304,7 +305,7 @@ export function AssignmentRubricPage() {
       title: string
       description: string
       max_points: string
-    }) => createRubricCriterion(assignmentId!, payload),
+    }) => protect((version) => createRubricCriterion(assignmentId!, payload, version)),
     onSuccess: async () => {
       setErrorMessage(null)
       await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'rubric'] })
@@ -321,7 +322,7 @@ export function AssignmentRubricPage() {
     }: {
       criterionId: number
       payload: { title: string; description: string; max_points: string }
-    }) => updateRubricCriterion(criterionId, payload),
+    }) => protect((version) => updateRubricCriterion(criterionId, payload, version)),
     onSuccess: async () => {
       setErrorMessage(null)
       await queryClient.invalidateQueries({ queryKey: ['assignments'] })
@@ -330,7 +331,8 @@ export function AssignmentRubricPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (criterionId: number) => deleteRubricCriterion(criterionId),
+    mutationFn: (criterionId: number) =>
+      protect((version) => deleteRubricCriterion(criterionId, version)),
     onSuccess: async () => {
       setErrorMessage(null)
       await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'rubric'] })
@@ -342,10 +344,18 @@ export function AssignmentRubricPage() {
 
   const generateMutation = useMutation({
     mutationFn: (target: { questionId?: number; replace: boolean }) =>
-      generateRubric(assignmentId!, {
-        question_part_id: target.questionId,
-        replace_existing: target.replace,
-      }),
+      protect(
+        (version) =>
+          generateRubric(
+            assignmentId!,
+            {
+              question_part_id: target.questionId,
+              replace_existing: target.replace,
+            },
+            version,
+          ),
+        drafts.isDirty(),
+      ),
     onSuccess: (items, target) => {
       jobs.track(items)
       if (target.replace)
@@ -367,23 +377,16 @@ export function AssignmentRubricPage() {
   })
 
   const generate = async (questionId?: number, replace = false) => {
-    const hasSaved =
-      questionId !== undefined
-        ? Boolean(
-            rubricQuery.data?.find((group) => group.question_part_id === questionId)?.criteria
-              .length,
-          )
-        : true
     if (
       replace &&
-      (hasSaved || drafts.isDirty()) &&
-      !(await confirmation.ask(
-        questionId === undefined
-          ? 'Replace all rubric criteria, including your edits, with AI-generated content?'
-          : 'Replace this question’s rubric criteria, including any unsaved edits, with AI-generated content?',
-      ))
-    )
+      drafts.isDirty() &&
+      !rubricQuery.data?.some(
+        (group) => (!questionId || group.question_part_id === questionId) && group.criteria.length,
+      )
+    ) {
+      setErrorMessage('Save your pending edits before generating a replacement.')
       return false
+    }
     try {
       if (!replace) await drafts.saveAll({ dirtyOnly: true })
       await generateMutation.mutateAsync({ questionId, replace })
@@ -424,7 +427,7 @@ export function AssignmentRubricPage() {
 
   return (
     <WorkflowDraftProvider value={drafts}>
-      <ReplacementConfirmation confirmation={confirmation} />
+      {dialog}
       <div className="space-y-8">
         <section className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
           <div className="rounded-[2rem] border border-slate-200 p-6">

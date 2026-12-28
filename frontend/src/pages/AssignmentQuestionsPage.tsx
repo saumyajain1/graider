@@ -1,8 +1,10 @@
+import { MathField } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import {
+  approveQuestion,
   createQuestion,
   deleteQuestion,
   generateQuestions,
@@ -12,8 +14,10 @@ import {
   updateQuestion,
   type QuestionPart,
 } from '../api/assignments'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { getApiErrorMessage } from '../api/errors'
 import { useAIJobs } from '../hooks/useAIJobs'
+import { canApprove, needsApproval } from '../lib/questionReview'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack, WorkflowContinue } from '../components/WorkflowNavigation'
@@ -36,6 +40,7 @@ function QuestionEditor({
   onMove,
   onDelete,
   onSave,
+  onApprove,
 }: {
   question: QuestionPart
   isBusy: boolean
@@ -44,6 +49,7 @@ function QuestionEditor({
   onMove: (direction: 'up' | 'down') => void
   onDelete: () => void
   onSave: (payload: QuestionEditorPayload) => Promise<unknown>
+  onApprove: () => void
 }) {
   const [sourceLabel, setSourceLabel] = useState(question.source_label ?? '')
   const [parentKey, setParentKey] = useState(question.parent_key ?? '')
@@ -79,11 +85,14 @@ function QuestionEditor({
     max_marks: question.part_type === 'context' ? null : question.max_marks,
     part_type: question.part_type,
   }
+  const dirty = JSON.stringify(payload) !== JSON.stringify(saved)
+  const pending = needsApproval(question)
   useDraft(`question-${question.id}`, {
-    dirty: JSON.stringify(payload) !== JSON.stringify(saved),
+    dirty,
     validate: () => {
       if (!text.trim()) throw new Error(`${question.display_label}: enter question text.`)
-      if (partType === 'question') requireMarks(maxMarks, question.display_label)
+      if (partType === 'question' && (maxMarks || !pending))
+        requireMarks(maxMarks, question.display_label)
     },
     save: () => onSave(payload),
   })
@@ -177,14 +186,39 @@ function QuestionEditor({
 
       <label className="mt-4 block">
         <span className="mb-2 block text-sm font-medium text-slate-700">Text</span>
-        <textarea
+        <MathField
+          key={question.text}
           rows={6}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(source) => setText(source)}
           className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
         />
       </label>
 
+      {question.uncertainty_reason && (
+        <div
+          className={`mt-4 rounded-2xl border p-4 text-sm ${pending || dirty ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}
+        >
+          <p className="font-semibold">{pending || dirty ? 'Review required' : 'Approved'}</p>
+          <p className="mt-1 whitespace-pre-wrap">{question.uncertainty_reason}</p>
+          {dirty ? (
+            <p className="mt-2">Save your changes, then approve this version.</p>
+          ) : (
+            pending &&
+            (!canApprove(question, dirty) ? (
+              <p className="mt-2">Enter and save the marks before approving.</p>
+            ) : (
+              <button
+                type="button"
+                onClick={onApprove}
+                className="mt-3 rounded-full bg-amber-950 px-4 py-2 font-semibold text-white hover:bg-amber-800"
+              >
+                Approve {partType === 'context' ? 'context' : 'question'} as written
+              </button>
+            ))
+          )}
+        </div>
+      )}
       <div className="mt-5 flex flex-wrap gap-3">
         <button
           type="button"
@@ -211,6 +245,7 @@ export function AssignmentQuestionsPage() {
   const { assignmentId } = useParams()
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
+  const { protect, dialog } = useSavedWorkConfirmation()
   const jobs = useAIJobs()
   const questionJob = jobs.find('questions', assignmentId)
   const [replacementVersion, setReplacementVersion] = useState(0)
@@ -255,7 +290,7 @@ export function AssignmentQuestionsPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ questionId, payload }: { questionId: number; payload: QuestionEditorPayload }) =>
-      updateQuestion(questionId, payload),
+      protect((version) => updateQuestion(questionId, payload, version)),
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
@@ -263,8 +298,17 @@ export function AssignmentQuestionsPage() {
     },
   })
 
+  const approveMutation = useMutation({
+    mutationFn: approveQuestion,
+    onMutate: () => setErrorMessage(null),
+    onError: (error) => setErrorMessage(getApiErrorMessage(error)),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    },
+  })
+
   const deleteMutation = useMutation({
-    mutationFn: (questionId: number) => deleteQuestion(questionId),
+    mutationFn: (questionId: number) => protect((version) => deleteQuestion(questionId, version)),
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
@@ -284,7 +328,17 @@ export function AssignmentQuestionsPage() {
   })
 
   const generateMutation = useMutation({
-    mutationFn: () => generateQuestions(assignmentId!, true),
+    mutationFn: () =>
+      protect(
+        (version) =>
+          generateQuestions(
+            assignmentId!,
+            Boolean(questionsQuery.data?.length),
+            Boolean(assignmentQuery.data?.uses_pdf),
+            version,
+          ),
+        drafts.isDirty(),
+      ),
     onError: (error) => {
       setErrorMessage(getApiErrorMessage(error))
       jobs.refresh()
@@ -349,12 +403,15 @@ export function AssignmentQuestionsPage() {
     drafts.isSaving ||
     createMutation.isPending ||
     updateMutation.isPending ||
+    approveMutation.isPending ||
     deleteMutation.isPending ||
     reorderMutation.isPending ||
     generateMutation.isPending ||
     Boolean(questionJob)
   const assignment = assignmentQuery.data
   const questions = questionsQuery.data ?? []
+  const pendingCount = questions.filter(needsApproval).length
+  const missingMarks = questions.some((part) => part.part_type === 'question' && !part.max_marks)
 
   if (!assignment) {
     return <div className="text-sm text-rose-700">Assignment not found.</div>
@@ -362,6 +419,7 @@ export function AssignmentQuestionsPage() {
 
   return (
     <WorkflowDraftProvider value={drafts}>
+      {dialog}
       <div className="space-y-8">
         <section className="grid gap-6 xl:grid-cols-[1fr_0.9fr]">
           <div className="rounded-[2rem] border border-slate-200 p-6">
@@ -370,19 +428,24 @@ export function AssignmentQuestionsPage() {
             </p>
             <h1 className="mt-3 section-title">{assignment.title}</h1>
             <p className="mt-3 text-sm leading-6 text-slate-600">
-              Generate questions from your assignment text or add them manually. Edit the wording,
-              numbering, and marks before continuing. AI proposes marks when the assignment does not
-              specify them; confirm or edit these totals.
+              Edit each draft or add parts manually. Enter missing marks and approve each flagged
+              question and context block before continuing.
             </p>
             <div className="mt-5 flex flex-wrap gap-3 text-xs font-semibold text-slate-500">
               <span className="rounded-full bg-slate-100 px-3 py-1">{questions.length} parts</span>
               <span className="rounded-full bg-slate-100 px-3 py-1">
-                Total:{' '}
-                {questions
-                  .filter((question) => question.part_type === 'question')
-                  .reduce((sum, question) => sum + (marksInCents(question.max_marks) ?? 0), 0) /
-                  100}{' '}
-                marks
+                {missingMarks ? (
+                  'Marks incomplete'
+                ) : (
+                  <>
+                    Total:{' '}
+                    {questions
+                      .filter((question) => question.part_type === 'question')
+                      .reduce((sum, question) => sum + (marksInCents(question.max_marks) ?? 0), 0) /
+                      100}{' '}
+                    marks
+                  </>
+                )}
               </span>
             </div>
           </div>
@@ -392,22 +455,32 @@ export function AssignmentQuestionsPage() {
               Workflow step
             </p>
             <h2 className="mt-3 font-['Space_Grotesk'] text-3xl font-bold">
-              Generate questions from your assignment.
+              {assignment.uses_pdf ? 'Extract from the saved PDF' : 'Extract from assignment text'}
             </h2>
             <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
               Review the question wording, shared context, and marks before preparing answers and
               rubrics. The assignment total is the sum of its scored question totals.
             </p>
+            {!assignment.uses_pdf && !assignment.raw_assignment_text.trim() && (
+              <p className="mt-4 text-sm text-amber-100">
+                Add source text or a PDF on the overview page to use extraction.
+              </p>
+            )}
+            {assignment.uses_pdf && (
+              <p className="mt-4 text-sm leading-6 text-amber-100">
+                Extract from PDF sends the entire assignment PDF to OpenAI, including page images,
+                names and handwritten notes. Page images can increase token usage.
+              </p>
+            )}
             <AIButton
               job={questionJob}
               busy={generateMutation.isPending}
-              disabled={isBusy}
+              disabled={isBusy || (!assignment.uses_pdf && !assignment.raw_assignment_text.trim())}
               onClick={() => {
                 if (
-                  (questions.length > 0 || drafts.isDirty()) &&
-                  !window.confirm(
-                    'Replace all questions, including unsaved question edits? Existing reference answers, rubrics, and per-question grading results will also be removed.',
-                  )
+                  !questions.length &&
+                  drafts.isDirty() &&
+                  !window.confirm('Discard unsaved question edits and extract new questions?')
                 )
                   return
                 generateMutation.mutate()
@@ -415,12 +488,23 @@ export function AssignmentQuestionsPage() {
               className="mt-3"
             >
               {generateMutation.isPending
-                ? 'Overwriting...'
-                : 'Overwrite questions from current assignment text'}
+                ? 'Starting extraction…'
+                : assignment.uses_pdf
+                  ? 'Extract from PDF'
+                  : 'Extract from text'}
             </AIButton>
           </div>
         </section>
 
+        {pendingCount > 0 && (
+          <p
+            role="status"
+            className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-950"
+          >
+            {pendingCount} {pendingCount === 1 ? 'item needs' : 'items need'} approval. Review the
+            highlighted drafts before continuing to reference answers.
+          </p>
+        )}
         {errorMessage ? (
           <div
             role="alert"
@@ -511,11 +595,9 @@ export function AssignmentQuestionsPage() {
               <span className="mb-2 block text-sm font-medium text-slate-700">
                 Question or context text
               </span>
-              <input
+              <MathField
                 value={newQuestion.text}
-                onChange={(event) =>
-                  setNewQuestion((current) => ({ ...current, text: event.target.value }))
-                }
+                onChange={(source) => setNewQuestion((current) => ({ ...current, text: source }))}
                 className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
                 aria-label="Question or context text"
                 placeholder="Write the question text or context block..."
@@ -569,6 +651,7 @@ export function AssignmentQuestionsPage() {
                 onDelete={() => {
                   deleteMutation.mutate(question.id)
                 }}
+                onApprove={() => approveMutation.mutate(question)}
                 onSave={(payload) => {
                   return updateMutation.mutateAsync({ questionId: question.id, payload })
                 }}
@@ -593,13 +676,12 @@ export function AssignmentQuestionsPage() {
           </WorkflowBack>
           <WorkflowContinue
             to={`/assignments/${assignment.id}/reference-answers`}
-            disabled={isBusy}
+            disabled={isBusy || pendingCount > 0}
             validate={async () => {
-              if (
-                !(await listQuestions(assignmentId!)).some(
-                  (question) => question.part_type === 'question',
-                )
-              )
+              const saved = await listQuestions(assignmentId!)
+              if (saved.some(needsApproval))
+                throw new Error('Approve all flagged questions and shared context first.')
+              if (!saved.some((part) => part.part_type === 'question'))
                 throw new Error('Add at least one scored question before continuing.')
             }}
           >

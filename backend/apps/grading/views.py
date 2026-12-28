@@ -4,17 +4,24 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_view
 from rest_framework import permissions, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.ai_jobs.admission import background_response
-from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.serializers import GradingJobRequestSerializer, JobDetailSerializer
+from apps.ai_jobs.models import ACTIVE_STATES, AIJob
+from apps.ai_jobs.serializers import (
+    GradingJobRequestSerializer,
+    JobDetailSerializer,
+    RegradePreviewSerializer,
+    SubmissionGradeRequestSerializer,
+)
+from apps.ai_jobs.services import lock_coordinator, regrade_preview
 from apps.assignments.models import Assignment
+from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
 from apps.uploads import (
-    check_file_size,
     check_submission_capacity,
     check_text_length,
     original_name,
@@ -28,12 +35,14 @@ from .models import (
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
+    SubmissionAnswerPart,
     SubmissionImport,
 )
 from .serializers import (
     ArtifactGenerationSerializer,
     GradingResultReviewSerializer,
     GradingResultSerializer,
+    MappedAnswerEditSerializer,
     ReferenceAnswerCreateSerializer,
     ReferenceAnswerItemSerializer,
     ReferenceAnswerWriteSerializer,
@@ -42,20 +51,24 @@ from .serializers import (
     RubricCriterionWriteSerializer,
     RubricQuestionSerializer,
     StudentSubmissionSerializer,
+    SubmissionAnswerPartSerializer,
     SubmissionCreateSerializer,
     SubmissionCsvUploadSerializer,
     SubmissionGradingSerializer,
     SubmissionImportSerializer,
     SubmissionQuestionReviewSerializer,
+    SubmissionSummarySerializer,
     TargetQuestionSerializer,
     build_reference_answer_item,
     build_rubric_question_item,
 )
+from .services import saved_work
 from .services.submission_io import (
     CsvImportError,
     build_assignment_results_csv_response,
     parse_submissions_csv,
 )
+from .services.submission_summary import submission_summaries
 from .services.submission_workflow import (
     SubmissionGradingInProgressError,
     SubmissionNotReadyError,
@@ -81,7 +94,9 @@ def serialize_submission_grading(submission):
     return {
         "submission": submission,
         "answer_parts": submission.answer_parts.all(),
-        "grading_results": submission.grading_results.all(),
+        "grading_results": submission.grading_results.select_related(
+            "question_part__assignment", "question_part__reference_answer"
+        ).prefetch_related("question_part__rubric_criteria"),
         "questions": [build_rubric_question_item(question) for question in questions],
         "reference_answers": [build_reference_answer_item(question) for question in questions],
     }
@@ -91,22 +106,30 @@ class TeacherScopedArtifactView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [JSONParser]
 
+    def require_reviewed_questions(self, assignment):
+        if has_pending_approvals(assignment):
+            raise ValidationError(REVIEW_REQUIRED)
+
     def get_assignment(self, assignment_id):
-        return get_object_or_404(
+        assignment = get_object_or_404(
             Assignment.objects.select_related("teacher"),
             id=assignment_id,
             teacher=self.request.user,
         )
+        self.require_reviewed_questions(assignment)
+        return assignment
 
     def get_submission(self, submission_id):
-        return get_object_or_404(
+        submission = get_object_or_404(
             StudentSubmission.objects.select_related("assignment", "assignment__teacher"),
             id=submission_id,
             assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(submission.assignment)
+        return submission
 
     def get_reference_answer(self, reference_answer_id):
-        return get_object_or_404(
+        answer = get_object_or_404(
             ReferenceAnswer.objects.select_related(
                 "question_part",
                 "question_part__assignment",
@@ -115,9 +138,11 @@ class TeacherScopedArtifactView(APIView):
             id=reference_answer_id,
             question_part__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(answer.question_part.assignment)
+        return answer
 
     def get_rubric_criterion(self, criterion_id):
-        return get_object_or_404(
+        criterion = get_object_or_404(
             RubricCriterion.objects.select_related(
                 "question_part",
                 "question_part__assignment",
@@ -126,9 +151,11 @@ class TeacherScopedArtifactView(APIView):
             id=criterion_id,
             question_part__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(criterion.question_part.assignment)
+        return criterion
 
     def get_grading_result(self, grading_result_id):
-        return get_object_or_404(
+        result = get_object_or_404(
             GradingResult.objects.select_related(
                 "submission",
                 "submission__assignment",
@@ -138,6 +165,8 @@ class TeacherScopedArtifactView(APIView):
             id=grading_result_id,
             submission__assignment__teacher=self.request.user,
         )
+        self.require_reviewed_questions(result.submission.assignment)
+        return result
 
 
 @extend_schema_view(
@@ -226,6 +255,7 @@ class ReferenceAnswerDetailView(TeacherScopedArtifactView):
     get=api_schema(response=RubricQuestionSerializer(many=True)),
     post=api_schema(
         request=RubricCriterionCreateSerializer,
+        protects_work=True,
         response=RubricCriterionResponseSerializer,
         code=201,
     ),
@@ -239,16 +269,19 @@ class RubricListCreateView(TeacherScopedArtifactView):
         ]
         return Response(RubricQuestionSerializer(items, many=True).data)
 
+    @transaction.atomic
     def post(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
+        saved_work.lock_assignment(assignment.pk)
         serializer = RubricCriterionCreateSerializer(
             data=request.data,
             context={"assignment": assignment},
         )
         serializer.is_valid(raise_exception=True)
-        question_part = assignment.question_parts.get(
+        question_part = assignment.question_parts.select_for_update().get(
             id=serializer.validated_data["question_part_id"]
         )
+        saved_work.protect_rubric(request, question_part, serializer.validated_data)
         criterion = RubricCriterion.objects.create(
             question_part=question_part,
             title=serializer.validated_data["title"],
@@ -269,6 +302,7 @@ class RubricListCreateView(TeacherScopedArtifactView):
         response=JobDetailSerializer,
         code=202,
         ai=True,
+        protects_work=True,
         errors={409: APIErrorSerializer},
     ),
 )
@@ -284,20 +318,34 @@ class RubricGenerateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     patch=api_schema(
-        request=RubricCriterionWriteSerializer, response=RubricCriterionResponseSerializer
+        request=RubricCriterionWriteSerializer,
+        response=RubricCriterionResponseSerializer,
+        protects_work=True,
     ),
-    delete=api_schema(code=204),
+    delete=api_schema(code=204, protects_work=True),
 )
 class RubricCriterionDetailView(TeacherScopedArtifactView):
+    def locked_criterion(self, criterion_id):
+        question = self.get_rubric_criterion(criterion_id).question_part
+        saved_work.lock_assignment(question.assignment_id)
+        question.assignment.question_parts.select_for_update().get(pk=question.pk)
+        return self.get_rubric_criterion(criterion_id)
+
+    @transaction.atomic
     def patch(self, request, criterion_id):
-        criterion = self.get_rubric_criterion(criterion_id)
+        criterion = self.locked_criterion(criterion_id)
         serializer = RubricCriterionWriteSerializer(criterion, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        saved_work.protect_rubric(
+            request, criterion.question_part, serializer.validated_data, criterion
+        )
         serializer.save(created_by_ai=False)
         return Response(RubricCriterionResponseSerializer(criterion).data)
 
+    @transaction.atomic
     def delete(self, request, criterion_id):
-        criterion = self.get_rubric_criterion(criterion_id)
+        criterion = self.locked_criterion(criterion_id)
+        saved_work.protect_rubric(request, criterion.question_part, None, criterion)
         question_part = criterion.question_part
         criterion.delete()
         normalize_rubric_order(question_part)
@@ -305,7 +353,7 @@ class RubricCriterionDetailView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response=StudentSubmissionSerializer(many=True)),
+    get=api_schema(response=SubmissionSummarySerializer(many=True)),
     post=api_schema(
         request=SubmissionCreateSerializer, response=StudentSubmissionSerializer, code=201
     ),
@@ -315,7 +363,7 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
-        serializer = StudentSubmissionSerializer(assignment.submissions.all(), many=True)
+        serializer = SubmissionSummarySerializer(submission_summaries(assignment), many=True)
         return Response(serializer.data)
 
     def post(self, request, assignment_id):
@@ -329,13 +377,18 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
         if uploaded_file is not None:
             if not is_supported_text_upload(uploaded_file):
                 return Response({"detail": "Only .txt and .pdf files are supported."}, status=400)
-            check_file_size(uploaded_file, settings.GRAIDER_MAX_UPLOAD_BYTES)
             extracted_text, ingestion_notes = extract_text_from_uploaded_file(
-                uploaded_file, max_chars=settings.GRAIDER_MAX_RESPONSE_CHARS
+                uploaded_file,
+                byte_limit=settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+                max_chars=settings.GRAIDER_MAX_RESPONSE_CHARS,
             )
+            if uploaded_file.name.lower().endswith(".pdf") and raw_response_text.strip():
+                raise ValidationError(
+                    "Choose a PDF or paste the response on its own so only the intended source is processed."
+                )
             if not raw_response_text.strip():
                 raw_response_text = extracted_text
-            if not raw_response_text.strip():
+            if not raw_response_text.strip() and not uploaded_file.name.lower().endswith(".pdf"):
                 detail = ingestion_notes or "No extractable text was found in the uploaded file."
                 return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -455,7 +508,7 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
-        request=GradingJobRequestSerializer,
+        request=SubmissionGradeRequestSerializer,
         response=JobDetailSerializer,
         code=202,
         ai=True,
@@ -463,9 +516,21 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
     ),
 )
 class SubmissionGradeView(TeacherScopedArtifactView):
+    @api_schema(request=None, response=RegradePreviewSerializer)
+    def get(self, request, submission_id):
+        submission = self.get_submission(submission_id)
+        question = request.query_params.get("question_part_id")
+        if question is not None:
+            if not question.isdecimal() or len(question) > 18:
+                raise ValidationError("Choose a valid question.")
+            question = get_object_or_404(
+                question_queryset_for_assignment(submission.assignment), pk=question
+            ).pk
+        return Response(regrade_preview([submission], question))
+
     def post(self, request, submission_id):
         submission = self.get_submission(submission_id)
-        serializer = GradingJobRequestSerializer(data=request.data)
+        serializer = SubmissionGradeRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return background_response(
             request,
@@ -486,6 +551,17 @@ class SubmissionGradeView(TeacherScopedArtifactView):
     ),
 )
 class AssignmentGradeAllView(TeacherScopedArtifactView):
+    @api_schema(request=None, response=RegradePreviewSerializer)
+    def get(self, request, assignment_id):
+        assignment = self.get_assignment(assignment_id)
+        return Response(
+            regrade_preview(
+                assignment.submissions.exclude(grading_status="finalized").filter(
+                    finalized_at__isnull=True
+                )
+            )
+        )
+
     def post(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         serializer = GradingJobRequestSerializer(data=request.data)
@@ -493,6 +569,59 @@ class AssignmentGradeAllView(TeacherScopedArtifactView):
         return background_response(
             request, AIJob.Operation.BATCH, assignment, options=serializer.validated_data
         )
+
+
+@extend_schema_view(
+    patch=api_schema(request=MappedAnswerEditSerializer, response=SubmissionAnswerPartSerializer)
+)
+class MappedAnswerEditView(TeacherScopedArtifactView):
+    @transaction.atomic
+    def patch(self, request, submission_id, question_id):
+        submission = self.get_submission(submission_id)
+        serializer = MappedAnswerEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        answer_text = serializer.validated_data["answer_text"]
+        check_text_length(answer_text, settings.GRAIDER_MAX_RESPONSE_CHARS, "Answer text")
+        lock_coordinator()
+        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        if (
+            submission.grading_status in ("grading", "finalized")
+            or submission.finalized_at
+            or AIJob.objects.filter(submission=submission, state__in=ACTIVE_STATES).exists()
+        ):
+            raise ValidationError("Finish grading or reopen this submission before correcting it.")
+        part = get_object_or_404(
+            SubmissionAnswerPart.objects.select_for_update(),
+            submission=submission,
+            question_part_id=question_id,
+            question_part__assignment=submission.assignment,
+            question_part__part_type="question",
+        )
+        if part.updated_at != serializer.validated_data["updated_at"]:
+            return Response({"detail": "The answer changed. Reload before saving."}, status=409)
+        if answer_text != part.answer_text:
+            part.answer_text = answer_text
+            part.save(update_fields=("answer_text", "updated_at"))
+            result = (
+                submission.grading_results.select_for_update()
+                .filter(question_part_id=question_id)
+                .first()
+            )
+            if result and "Answer changed" not in result.stale_changes:
+                result.stale_changes.append("Answer changed")
+                result.save(update_fields=("stale_changes", "updated_at"))
+        return Response(SubmissionAnswerPartSerializer(part).data)
+
+
+class RemovedQuestionNoticeView(TeacherScopedArtifactView):
+    @api_schema(code=204)
+    @transaction.atomic
+    def delete(self, request, submission_id, question_id):
+        submission = self.get_submission(submission_id)
+        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        submission.removed_questions.pop(str(question_id), None)
+        submission.save(update_fields=("removed_questions", "updated_at"))
+        return Response(status=204)
 
 
 @extend_schema_view(
@@ -528,6 +657,11 @@ class SubmissionGradingView(TeacherScopedArtifactView):
             data=request.data, context={"grading_result": result}
         )
         serializer.is_valid(raise_exception=True)
+        if (
+            serializer.validated_data.get("grade_updated_at", result.updated_at)
+            != result.updated_at
+        ):
+            return Response({"detail": "The grade changed. Reload before saving."}, status=409)
         try:
             result = save_grading_review(result, **serializer.normalized_data())
         except SubmissionGradingInProgressError as exc:

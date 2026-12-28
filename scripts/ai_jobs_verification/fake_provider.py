@@ -55,6 +55,8 @@ def reply(request):
                     "part_key": key,
                     "extracted_answer_text": ("SLOW_STUDENT " if slow else "")
                     + "2+2=4; addition is shown.",
+                    "extraction_status": "readable",
+                    "extraction_reason": None,
                     "mapping_confidence": 0.98,
                 }
                 for key in re.findall(r"internal_key=([^\s]+)", prompt)

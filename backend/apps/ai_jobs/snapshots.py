@@ -7,11 +7,13 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
-from apps.grading.models import GradingResult
+from apps.assignments.readiness import REVIEW_REQUIRED
 from apps.grading.services.openai_client import LLMConfigurationError, get_reasoning_effort
+from apps.grading.services.saved_work import impact_version
 from apps.grading.services.submission_workflow import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
@@ -20,8 +22,17 @@ from apps.grading.services.submission_workflow import (
 from .models import AIJob
 
 SNAPSHOT_VERSION = 1
-PROMPT_VERSION = 1
+PROMPT_VERSION = 3
 OUTPUT_SCHEMA_VERSION = 1
+
+
+def output_schema_version(operation):
+    if operation in (AIJob.Operation.QUESTIONS, AIJob.Operation.RUBRIC):
+        # Earlier jobs lacked a saved-work publication guard.
+        return 3
+    if operation == AIJob.Operation.GRADE:
+        return 4
+    return OUTPUT_SCHEMA_VERSION
 
 
 def fingerprint(value):
@@ -50,7 +61,6 @@ def inputs_unchanged(original, current):
 def ai_configuration():
     tasks = {
         "question_generation": "OPENAI_QUESTION_MODEL",
-        "question_repair": "OPENAI_QUESTION_MODEL",
         "reference_answer": "OPENAI_ARTIFACT_MODEL",
         "rubric_generation": "OPENAI_ARTIFACT_MODEL",
         "answer_mapping": "OPENAI_MAPPING_MODEL",
@@ -68,15 +78,35 @@ def ai_configuration():
         raise ValidationError("Invalid AI model/reasoning configuration.") from exc
 
 
+def pdf_input(field, enabled, label):
+    if not field or not field.name.lower().endswith(".pdf"):
+        raise ValidationError(f"Add {label} text before continuing.")
+    if not enabled:
+        raise ValidationError(f"PDF processing is disabled. Add {label} text before continuing.")
+    # Uploads receive unique, immutable keys, even when the original names match.
+    return field.name
+
+
 def capture_inputs(assignment, operation, options, submission=None, configuration=None):
     parts = list(
         assignment.question_parts.select_related("reference_answer")
         .prefetch_related("rubric_criteria")
         .order_by("display_order", "id")
     )
+    if operation != AIJob.Operation.QUESTIONS and any(part.approval_pending for part in parts):
+        raise ValidationError(REVIEW_REQUIRED)
     questions = [part for part in parts if part.part_type == QuestionPart.PartType.QUESTION]
+    pdf_key = None
     if operation == AIJob.Operation.QUESTIONS and not assignment.raw_assignment_text.strip():
-        raise ValidationError("Add assignment text before extracting questions.")
+        if assignment.source_file and not options.get("use_pdf"):
+            raise ValidationError("Choose Extract from PDF to process the original file.")
+        pdf_key = pdf_input(
+            assignment.source_file, settings.GRAIDER_ASSIGNMENT_PDF_ENABLED, "assignment"
+        )
+    elif operation == AIJob.Operation.QUESTIONS and options.get("use_pdf"):
+        raise ValidationError(
+            "The assignment has edited text. Review the source before extracting."
+        )
     if (
         operation == AIJob.Operation.QUESTIONS
         and parts
@@ -90,17 +120,47 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
     question_id = options.get("question_part_id")
     if question_id and not any(part.id == question_id for part in questions):
         raise ValidationError("Choose a scored question from this assignment.")
+    saved_answers = {}
     if operation == AIJob.Operation.GRADE:
         try:
             validate_submission_ready_for_grading(submission)
         except SubmissionNotReadyError as exc:
             raise ValidationError(str(exc)) from exc
-        if not submission.raw_response_text.strip():
-            raise ValidationError("Add submission text before grading.")
+        answers = submission.answer_parts.all()
+        if question_id:
+            answers = answers.filter(question_part_id=question_id)
+        saved_answers = {
+            str(row.question_part_id): {
+                "text": row.answer_text,
+                "updated_at": row.updated_at.isoformat(),
+            }
+            for row in answers
+        }
+        if question_id:
+            target = saved_answers.get(str(question_id))
+            if not target or target["updated_at"] != options.get("answer_updated_at"):
+                raise ValidationError("Reload and review the current answer before regrading.")
+            if not submission.grading_results.filter(question_part_id=question_id).exists():
+                raise ValidationError("Grade the submission before regrading a question.")
+        elif saved_answers:
+            if set(saved_answers) != {str(q.id) for q in questions}:
+                raise ValidationError(
+                    "The saved answers no longer match all questions. Review the assignment before regrading."
+                )
+        elif submission.grading_results.exists() and options.get("regrade"):
+            raise ValidationError(
+                "This submission has no saved mapping. Review the existing grades before proceeding."
+            )
+        elif submission.response_file and submission.response_file.name.lower().endswith(".pdf"):
+            pdf_key = pdf_input(
+                submission.response_file, settings.GRAIDER_SUBMISSION_PDF_ENABLED, "submission"
+            )
+        elif not submission.raw_response_text.strip():
+            raise ValidationError("Provide a student response before grading.")
     snapshot = {
         "snapshot_version": SNAPSHOT_VERSION,
         "prompt_version": PROMPT_VERSION,
-        "output_schema_version": OUTPUT_SCHEMA_VERSION,
+        "output_schema_version": output_schema_version(operation),
         "configuration": configuration if configuration is not None else ai_configuration(),
         "operation": operation,
         "options": options,
@@ -151,19 +211,35 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
             for part in parts
         ],
     }
+    if operation == AIJob.Operation.QUESTIONS and options.get("replace_existing"):
+        snapshot["impact"] = impact_version(parts, "replace", options)
+    elif operation == AIJob.Operation.RUBRIC:
+        # Freeze the same affected set for confirmation and background publication.
+        targets = [
+            part
+            for part in questions
+            if (not question_id or part.id == question_id)
+            and (options.get("replace_existing") or not part.rubric_criteria.all())
+        ]
+        snapshot["impact"] = impact_version(targets, "rubric", options)
     if submission is not None:
         snapshot["submission"] = {
             "id": submission.id,
-            "text": submission.raw_response_text,
+            "text": "" if saved_answers or pdf_key else submission.raw_response_text,
             "finalized_at": submission.finalized_at.isoformat()
             if submission.finalized_at
             else None,
             # A publication guard for edits to prior grades while regrading is in progress.
             "published_results": [
                 {"id": row.id, "updated_at": row.updated_at.isoformat()}
-                for row in GradingResult.objects.filter(submission=submission).order_by("id")
+                for row in submission.grading_results.order_by("id")
+                if not question_id or row.question_part_id == question_id
             ],
         }
+        if saved_answers:
+            snapshot["submission"]["saved_answers"] = saved_answers
+    if pdf_key:
+        snapshot["pdf_key"] = pdf_key
     return snapshot
 
 
@@ -176,7 +252,8 @@ def execution_plan(snapshot):
     if operation == AIJob.Operation.QUESTIONS:
         return ["extract"], [f"questions:{snapshot['assignment']['id']}"]
     if operation == AIJob.Operation.GRADE:
-        return ["map"] + [f"grade:{p['id']}" for p in questions], [
+        mapping = [] if "saved_answers" in snapshot["submission"] else ["map"]
+        return mapping + [f"grade:{p['id']}" for p in questions], [
             f"grade:{snapshot['submission']['id']}"
         ]
     if operation == AIJob.Operation.BATCH:

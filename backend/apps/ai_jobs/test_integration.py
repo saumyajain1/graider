@@ -49,6 +49,15 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
                 with self.subTest(operation=operation):
                     AIJob.objects.all().delete()
                     response = self.client.post(path, payload, format="json")
+                    if operation in ("questions", "rubric"):
+                        self.assertEqual(response.status_code, 409)
+                        self.assertFalse(AIJob.objects.exists())
+                        response = self.client.post(
+                            path,
+                            payload,
+                            format="json",
+                            HTTP_X_CONFIRM_IMPACT=response.data["version"],
+                        )
                     self.assertEqual(response.status_code, 202, response.data)
                     self.assertEqual(response.data["operation"], operation)
                     self.assertEqual(response.data["state"], "queued")
@@ -120,7 +129,13 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.submission.save()
         path = f"/api/submissions/{self.submission.id}/grade"
         self.assertEqual(self.client.post(path, {}, format="json").status_code, 409)
-        self.assertEqual(self.client.post(path, {"regrade": True}, format="json").status_code, 202)
+        version = self.client.get(path).data["version"]
+        self.assertEqual(
+            self.client.post(
+                path, {"regrade": True, "grade_version": version}, format="json"
+            ).status_code,
+            202,
+        )
         self.submission.refresh_from_db()
         self.assertEqual(self.submission.total_score, 4)
         AIJob.objects.all().delete()
@@ -159,10 +174,12 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.assertEqual(response.data["question_part_ids"], [second.id])
         self.assertIsNone(response.data["question_part_id"])
         self.assertFalse(response.data["replace_existing"])
+        url = f"/api/assignments/{self.assignment.id}/rubric/generate"
+        payload = {"question_part_id": self.question.id, "replace_existing": True}
+        impact = self.client.post(url, payload, format="json")
+        self.assertEqual(impact.status_code, 409)
         response = self.client.post(
-            f"/api/assignments/{self.assignment.id}/rubric/generate",
-            {"question_part_id": self.question.id, "replace_existing": True},
-            format="json",
+            url, payload, format="json", HTTP_X_CONFIRM_IMPACT=impact.data["version"]
         )
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.data["question_part_id"], self.question.id)
@@ -212,7 +229,13 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             if schema == SubmissionAnswerMappingSchema:
                 data = {
                     "answers": [
-                        {"part_key": "Q1", "extracted_answer_text": "4", "mapping_confidence": 0.9}
+                        {
+                            "part_key": "Q1",
+                            "extracted_answer_text": "4",
+                            "extraction_status": "readable",
+                            "extraction_reason": None,
+                            "mapping_confidence": 0.9,
+                        }
                     ]
                 }
             else:

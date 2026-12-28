@@ -8,15 +8,21 @@ The demo runs on a sleeping free service; the first visit can be slow. Use sampl
 
 ## Features
 
-- Create assignments from text, TXT files or PDFs, with editable questions and mark allocations.
-- Generate reference answers and rubrics with AI, or write them manually.
-- Import submissions individually, from files or through CSV.
-- Grade with AI against the saved reference answer and every rubric criterion; review and edit criterion scores and feedback with calculated totals.
+- Paste text, upload TXT or PDF, or write questions manually. Check extracted marks and approve flagged questions and context.
+- Generate or edit reference answers and rubrics. Preview LaTeX alongside ordinary text.
+- Add student work individually or by CSV. Filter and sort the class by grade, extraction issues, grading flags or stale results.
+- Review mapped answers, save criterion marks and feedback, finalize and export the whole class. Confirmed AI regrades replace teacher edits in their scope when they succeed.
 - Run AI actions in persistent background jobs, with progress, cancellation, controlled retries and recovery after restart.
 - Publish each student's complete result independently while other students continue grading.
 - Sign in with passwords or Google, explicitly connect accounts, and manage profile and credentials.
 - Keep uploads private and enforce teacher access, upload limits and AI usage quotas.
 - Explore the automatically generated API through Swagger UI at `/api/docs/`.
+
+## Before grading
+
+Use synthetic work on the demo. **Extract from PDF** sends the entire assignment PDF to OpenAI. First-time answer mapping sends the entire student PDF, including names and notes. Check unclear symbols against the original before awarding marks. Regrading uses saved answers.
+
+Page images can cost more to process than short text. See [upload limits and AI costs](docs/SETUP.md#upload-limits-and-ai-costs), [teacher review](docs/GRADING.md) and [what deletion removes](docs/SETUP.md#assignment-deletion-and-ai-job-retention).
 
 ## Engineering results
 
@@ -25,7 +31,7 @@ The demo runs on a sleeping free service; the first visit can be slow. Use sampl
 - Process-death and connection-loss checks cover checkpoint recovery, atomic publication, concurrent workers and uncertain billing.
 - GitHub Actions verifies the repository, publishes Docker images for Intel/AMD and Apple Silicon, and triggers Render with the passing commit image.
 
-The production benchmark uses short synthetic arithmetic answers, real GPT-6 Luna and Neon PostgreSQL; setup and startup are outside its timer. Local concurrency and process-failure experiments use simulated calls. See [benchmarks and their limits](docs/BENCHMARKS.md).
+These timings do not measure handwriting accuracy or predict the duration or cost of scanned exams. The production benchmark uses short synthetic arithmetic answers, real GPT-6 Luna and Neon PostgreSQL; setup and startup are outside its timer. Local concurrency and process-failure experiments use simulated calls. See [benchmarks and their limits](docs/BENCHMARKS.md).
 
 ## Tech stack
 

@@ -1,10 +1,14 @@
+import base64
 import json
 import logging
 import os
+from io import BytesIO
 
 from django.conf import settings
+from django.core.files.storage import default_storage
 from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
 
+from apps.assignments.services import inspect_pdf
 from config.ai_metrics import provider_timing
 
 from ..models import LLMUsage
@@ -14,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 OPERATION_OUTPUT_CAPS = {
     "question_generation": 8192,
-    "question_repair": 4096,
     "reference_answer": 3072,
     "rubric_generation": 3072,
     "answer_mapping": 3072,
@@ -22,7 +25,6 @@ OPERATION_OUTPUT_CAPS = {
 }
 OPERATION_REASONING_SETTINGS = {
     "question_generation": ("OPENAI_QUESTION_REASONING_EFFORT", "medium"),
-    "question_repair": ("OPENAI_QUESTION_REPAIR_REASONING_EFFORT", "low"),
     "reference_answer": ("OPENAI_REFERENCE_REASONING_EFFORT", "medium"),
     "rubric_generation": ("OPENAI_RUBRIC_REASONING_EFFORT", "medium"),
     "answer_mapping": ("OPENAI_MAPPING_REASONING_EFFORT", "low"),
@@ -45,6 +47,10 @@ class LLMGenerationError(Exception):
     pass
 
 
+class PDFInputError(LLMGenerationError):
+    pass
+
+
 class LLMTransientError(LLMGenerationError):
     pass
 
@@ -54,6 +60,8 @@ class LLMSpendLimitError(LLMGenerationError):
 
 
 def public_llm_error(exc):
+    if isinstance(exc, PDFInputError):
+        return "Cannot read the saved PDF. Upload a valid, unlocked PDF again or paste the text."
     if isinstance(exc, LLMSpendLimitError):
         return (
             "AI is unavailable because its spending limit has been reached. Please try again later."
@@ -99,6 +107,51 @@ def _estimate_tokens(system_prompt, user_prompt, response_format, max_output_tok
     )
 
 
+# Provisional quota headroom per page image. Metered responses settle actual usage.
+PDF_PAGE_IMAGE_TOKENS = 4096
+
+
+def pdf_content(key, operation, prompt):
+    limits = {
+        "question_generation": (
+            settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
+            settings.GRAIDER_MAX_ASSIGNMENT_CHARS,
+        ),
+        "answer_mapping": (
+            settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
+            settings.GRAIDER_MAX_RESPONSE_CHARS,
+        ),
+    }
+    if operation not in limits:
+        raise PDFInputError()
+    byte_limit, text_limit = limits[operation]
+    try:
+        with default_storage.open(key, "rb") as stream:
+            data = stream.read(byte_limit + 1)
+        if len(data) > byte_limit:
+            raise PDFInputError()
+        reader = inspect_pdf(BytesIO(data))
+        pages = len(reader.pages)
+        # Reserve text headroom without interpreting the document locally.
+        text_tokens = min(len(data), text_limit)
+    except Exception:
+        # Storage errors can include signed URLs. Keep exception details private.
+        raise PDFInputError() from None
+
+    encoded = base64.b64encode(data).decode("ascii")
+    content = [
+        {"type": "text", "text": prompt},
+        {
+            "type": "file",
+            "file": {
+                "filename": "document.pdf",
+                "file_data": f"data:application/pdf;base64,{encoded}",
+            },
+        },
+    ]
+    return content, text_tokens + pages * PDF_PAGE_IMAGE_TOKENS
+
+
 class OpenAIChatService:
     def __init__(self, client=None):
         if client is not None:
@@ -128,6 +181,7 @@ class OpenAIChatService:
         user_prompt,
         reasoning_effort=None,
         accounting=None,
+        pdf_key=None,
     ):
         if operation not in OPERATION_OUTPUT_CAPS:
             raise ValueError(f"Unknown AI operation: {operation}")
@@ -137,6 +191,10 @@ class OpenAIChatService:
         max_output_tokens = min(
             settings.GRAIDER_MAX_OUTPUT_TOKENS, OPERATION_OUTPUT_CAPS[operation]
         )
+        content = user_prompt
+        pdf_tokens = 0
+        if pdf_key:
+            content, pdf_tokens = pdf_content(pdf_key, operation, user_prompt)
         reserve = accounting.reserve if accounting else reserve_usage
         finish = accounting.finish if accounting else finish_usage
         usage_row = reserve(
@@ -145,7 +203,8 @@ class OpenAIChatService:
             model=model,
             estimated_tokens=_estimate_tokens(
                 system_prompt, user_prompt, response_format, max_output_tokens
-            ),
+            )
+            + pdf_tokens,
         )
         try:
             with provider_timing(usage_row.pk, operation, model):
@@ -153,7 +212,7 @@ class OpenAIChatService:
                     model=model,
                     messages=[
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
+                        {"role": "user", "content": content},
                     ],
                     response_format=response_format,
                     reasoning_effort=reasoning_effort,
@@ -170,10 +229,12 @@ class OpenAIChatService:
                 raise LLMSpendLimitError("OpenAI spending or usage limit reached.") from exc
             if isinstance(exc, RateLimitError):
                 raise LLMTransientError("Provider rate limit reached.") from exc
-            raise LLMGenerationError(str(exc)) from exc
+            raise LLMGenerationError(
+                "Provider rejected the PDF request." if pdf_key else str(exc)
+            ) from None
         except Exception as exc:
             finish(usage_row, status=LLMUsage.Status.UNCERTAIN)
-            if accounting:
+            if accounting or pdf_key:
                 logger.warning("Unexpected background AI request failure (%s).", type(exc).__name__)
             else:
                 logger.exception("Unexpected AI request failure")

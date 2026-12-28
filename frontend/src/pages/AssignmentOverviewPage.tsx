@@ -4,7 +4,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 
 import {
   deleteAssignment,
-  generateQuestions,
   getAssignment,
   updateAssignment,
   previewAssignmentSource,
@@ -12,8 +11,7 @@ import {
 } from '../api/assignments'
 import { ApiError } from '../api/client'
 import { getApiErrorMessage } from '../api/errors'
-import { useAIJobs } from '../hooks/useAIJobs'
-import { AIButton } from '../components/AIButton'
+import { DocumentUpload } from '../components/DocumentUpload'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack, WorkflowContinue } from '../components/WorkflowNavigation'
 import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraftSaves'
@@ -24,9 +22,6 @@ export function AssignmentOverviewPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
-  const jobs = useAIJobs()
-  const questionJob = jobs.find('questions', assignmentId)
-  const [generationNotice, setGenerationNotice] = useState<string | null>(null)
   const [form, setForm] = useState<AssignmentPayload>({
     title: '',
     course_name: '',
@@ -53,10 +48,12 @@ export function AssignmentOverviewPage() {
     },
     onError: (error) => setFileError(getApiErrorMessage(error)),
   })
+  const replacementPdf = form.source_file?.name.toLowerCase().endsWith('.pdf')
   const validateSource = () => {
     if (!form.title.trim()) throw new Error('Enter an assignment title before continuing.')
     if (
       form.source_file &&
+      !replacementPdf &&
       sourceMode === 'file' &&
       (previewFile !== form.source_file || !previewMutation.data)
     )
@@ -97,19 +94,6 @@ export function AssignmentOverviewPage() {
       queryClient.setQueryData(['assignments', assignmentId], assignment)
       await queryClient.invalidateQueries({ queryKey: ['assignments'] })
     },
-  })
-
-  const regenerateMutation = useMutation({
-    mutationFn: async (payload: AssignmentPayload) => {
-      if (drafts.isDirty('assignment')) await updateMutation.mutateAsync(payload)
-      else validateSource()
-      return generateQuestions(assignmentId!, true)
-    },
-    onSuccess: (result) => {
-      jobs.track(result)
-      setGenerationNotice('Question extraction queued. You can continue using the workspace.')
-    },
-    onError: () => jobs.refresh(),
   })
 
   const deleteMutation = useMutation({
@@ -177,15 +161,11 @@ export function AssignmentOverviewPage() {
 
             <h1 className="mt-4 section-title">{assignment.title}</h1>
             <p className="mt-3 text-sm leading-6 text-slate-600">
-              Keep the raw assignment text clean here before you decompose it into question parts.
-              If file extraction was messy, correct it directly in the editor below.
-            </p>
-            <p className="mt-3 text-sm leading-6 text-slate-600">
-              If you replace the uploaded file, save here and then regenerate questions to overwrite
-              the existing structure from the current file/text.
+              Save the source here. Open Questions to extract editable drafts, add items by hand, or
+              review saved work. Changing this source leaves saved questions in place.
             </p>
 
-            {assignment.ingestion_notes ? (
+            {assignment.ingestion_notes && !assignment.uses_pdf ? (
               <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 {assignment.ingestion_notes}
               </div>
@@ -200,6 +180,9 @@ export function AssignmentOverviewPage() {
                 >
                   {assignment.source_filename}
                 </a>
+                {assignment.uses_pdf && (
+                  <p className="mt-2">Open Questions to extract editable drafts from this PDF.</p>
+                )}
               </div>
             ) : null}
           </div>
@@ -217,7 +200,6 @@ export function AssignmentOverviewPage() {
               previewMutation.isPending ||
               drafts.isSaving ||
               updateMutation.isPending ||
-              regenerateMutation.isPending ||
               deleteMutation.isPending
             }
             className="contents"
@@ -263,14 +245,13 @@ export function AssignmentOverviewPage() {
                 <span className="mb-2 block text-sm font-medium text-slate-700">
                   Replace source file
                 </span>
-                <input
+                <DocumentUpload
                   key={fileInputVersion}
-                  type="file"
-                  accept=".txt,.pdf"
-                  onChange={(event) => {
+                  kind="assignment"
+                  onSelect={(file) => {
                     setForm((current) => ({
                       ...current,
-                      source_file: event.target.files?.[0] ?? null,
+                      source_file: file,
                     }))
                     setPreviewFile(null)
                     setFileError(null)
@@ -282,9 +263,7 @@ export function AssignmentOverviewPage() {
               </label>
               {form.source_file && (
                 <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="font-medium text-slate-800">
-                    Which text should this assignment use?
-                  </p>
+                  <p className="font-medium text-slate-800">Which source should Questions use?</p>
                   <label className="flex gap-2 text-sm">
                     <input
                       type="radio"
@@ -292,7 +271,9 @@ export function AssignmentOverviewPage() {
                       checked={sourceMode === 'file'}
                       onChange={() => setSourceMode('file')}
                     />
-                    Use text from replacement file
+                    {replacementPdf
+                      ? 'Use this PDF on the Questions page and clear the source text below'
+                      : 'Use text from replacement file'}
                   </label>
                   <label className="flex gap-2 text-sm">
                     <input
@@ -303,7 +284,7 @@ export function AssignmentOverviewPage() {
                     />
                     Keep edited assignment text
                   </label>
-                  {sourceMode === 'file' && (
+                  {sourceMode === 'file' && !replacementPdf && (
                     <>
                       <button
                         type="button"
@@ -343,7 +324,14 @@ export function AssignmentOverviewPage() {
                 <span className="mb-2 block text-sm font-medium text-slate-700">
                   Assignment text
                 </span>
+                {assignment.uses_pdf && (
+                  <span className="mb-3 block text-sm text-slate-600">
+                    Leave this field blank to extract from the saved PDF. Enter text here to use it
+                    instead.
+                  </span>
+                )}
                 <textarea
+                  placeholder="Use this text for extraction, or leave blank to use the saved PDF."
                   rows={14}
                   value={form.raw_assignment_text}
                   onChange={(event) =>
@@ -357,27 +345,10 @@ export function AssignmentOverviewPage() {
               </label>
             </div>
 
-            {generationNotice && (
-              <p
-                role="status"
-                className="mt-4 rounded-2xl bg-fuchsia-50 p-4 text-sm text-fuchsia-800"
-              >
-                {generationNotice}
-              </p>
-            )}
             {updateMutation.isError ? (
               <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
                 {getApiErrorMessage(
                   updateMutation.error,
-                  'Something went wrong while updating the assignment.',
-                )}
-              </div>
-            ) : null}
-
-            {regenerateMutation.isError ? (
-              <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                {getApiErrorMessage(
-                  regenerateMutation.error,
                   'Something went wrong while updating the assignment.',
                 )}
               </div>
@@ -400,45 +371,14 @@ export function AssignmentOverviewPage() {
             <div className="mt-5 flex flex-wrap gap-3">
               <button
                 type="submit"
-                disabled={
-                  updateMutation.isPending ||
-                  regenerateMutation.isPending ||
-                  deleteMutation.isPending
-                }
+                disabled={updateMutation.isPending || deleteMutation.isPending}
                 className="rounded-full bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {updateMutation.isPending ? 'Saving...' : 'Save assignment'}
               </button>
-              <AIButton
-                job={questionJob}
-                busy={regenerateMutation.isPending}
-                disabled={
-                  updateMutation.isPending ||
-                  regenerateMutation.isPending ||
-                  deleteMutation.isPending
-                }
-                onClick={() => {
-                  if (
-                    assignment.question_count > 0 &&
-                    !window.confirm(
-                      'Replace all questions? Existing reference answers, rubrics, and per-question grading results will also be removed.',
-                    )
-                  )
-                    return
-                  regenerateMutation.mutate(form)
-                }}
-              >
-                {regenerateMutation.isPending
-                  ? 'Saving and regenerating...'
-                  : 'Overwrite questions from current file/text'}
-              </AIButton>
               <button
                 type="button"
-                disabled={
-                  updateMutation.isPending ||
-                  regenerateMutation.isPending ||
-                  deleteMutation.isPending
-                }
+                disabled={updateMutation.isPending || deleteMutation.isPending}
                 onClick={() => {
                   if (
                     window.confirm(
@@ -459,12 +399,7 @@ export function AssignmentOverviewPage() {
           <WorkflowBack to="/">Back to dashboard</WorkflowBack>
           <WorkflowContinue
             to={`/assignments/${assignment.id}/questions`}
-            disabled={
-              drafts.isSaving ||
-              updateMutation.isPending ||
-              regenerateMutation.isPending ||
-              deleteMutation.isPending
-            }
+            disabled={drafts.isSaving || updateMutation.isPending || deleteMutation.isPending}
           >
             questions
           </WorkflowContinue>

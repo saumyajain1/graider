@@ -6,7 +6,8 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from apps.assignments.models import Assignment
-from apps.grading.models import StudentSubmission
+from apps.grading.models import GradingResult, StudentSubmission
+from apps.grading.services.saved_work import check_impact
 
 from .models import (
     ACTIVE_STATES,
@@ -45,6 +46,21 @@ class WorkerUnavailable(APIException):
 def lock_coordinator():
     # Created by the migration, not lazily inserted during competing admissions.
     AIJobCoordinator.objects.select_for_update().get(pk=1)
+
+
+def clear_job_content(job):
+    """Under the coordinator lock, discard recipes once replay is no longer possible."""
+    options = job.input_snapshot.get("options", {})
+    receipt = {
+        "options": {
+            key: options[key] for key in ("question_part_id", "replace_existing") if key in options
+        }
+    }
+    # The only permitted replacement of an immutable recipe is this one-way reduction.
+    AIJob.objects.filter(pk=job.pk).update(input_snapshot=receipt)
+    job.input_snapshot = receipt
+    job.steps.exclude(checkpoint={}).update(checkpoint={})
+    AIJobAttempt.objects.filter(step__job=job).exclude(output={}).update(output={})
 
 
 def check_capacity(owner, additional):
@@ -92,8 +108,33 @@ def create_job(
     return job
 
 
+def regrade_preview(submissions, question_id=None):
+    ids = sorted(submission.pk for submission in submissions)
+    results = GradingResult.objects.filter(submission_id__in=ids)
+    if question_id:
+        results = results.filter(question_part_id=question_id)
+    versions = [
+        (pk, timestamp.isoformat(), edited)
+        for pk, timestamp, edited in results.order_by("pk").values_list(
+            "pk", "updated_at", "teacher_edited"
+        )
+    ]
+    return {
+        "teacher_count": sum(edited for _, _, edited in versions),
+        "grade_count": len(versions),
+        "version": fingerprint([ids, question_id, versions]),
+    }
+
+
 def enqueue_job(
-    *, owner, operation, assignment_id, submission_id=None, options=None, request_key=None
+    *,
+    owner,
+    operation,
+    assignment_id,
+    submission_id=None,
+    options=None,
+    request_key=None,
+    confirmation_version="",
 ):
     """Return (job, created). An entire batch is admitted or nothing is written.
 
@@ -102,19 +143,24 @@ def enqueue_job(
     if operation not in AIJob.Operation.values:
         raise ValidationError("Unknown AI operation.")
     options = dict(options or {})
+    confirmed_version = options.pop("grade_version", None)
     allowed = (
         {"question_part_id", "replace_existing"}
         if operation in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC)
-        else {"replace_existing"}
+        else {"replace_existing", "use_pdf"}
         if operation == AIJob.Operation.QUESTIONS
+        else {"regrade", "question_part_id", "answer_updated_at"}
+        if operation == AIJob.Operation.GRADE
         else {"regrade"}
-        if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH)
+        if operation == AIJob.Operation.BATCH
         else set()
     )
     if set(options) - allowed:
         raise ValidationError("Unsupported options for this AI operation.")
     if any(
-        type(value) is not bool for name, value in options.items() if name != "question_part_id"
+        type(value) is not bool
+        for name, value in options.items()
+        if name not in ("question_part_id", "answer_updated_at")
     ):
         raise ValidationError("Replacement and regrading options must be booleans.")
     if options.get("question_part_id") is not None and (
@@ -134,15 +180,25 @@ def enqueue_job(
             "question_part_id": options.get("question_part_id"),
         }
     elif operation == AIJob.Operation.QUESTIONS:
-        options = {"replace_existing": options.get("replace_existing", False)}
+        options = {
+            "replace_existing": options.get("replace_existing", False),
+            "use_pdf": options.get("use_pdf", False),
+        }
     elif operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
-        options = {"regrade": options.get("regrade", False)}
+        if options.get("question_part_id") is not None:
+            if not options.get("regrade") or not isinstance(options.get("answer_updated_at"), str):
+                raise ValidationError("Explicitly regrade the saved answer version.")
+        elif "answer_updated_at" in options:
+            raise ValidationError("Choose a question to regrade.")
+        else:
+            options = {"regrade": options.get("regrade", False)}
     intent = fingerprint(
         {
             "operation": operation,
             "assignment_id": assignment_id,
             "submission_id": submission_id,
             "options": options,
+            **({"grade_version": confirmed_version} if confirmed_version else {}),
         }
     )
     with transaction.atomic():
@@ -161,23 +217,38 @@ def enqueue_job(
             raise NotFound()
         submissions = []
         if operation in (AIJob.Operation.GRADE, AIJob.Operation.BATCH):
-            queryset = StudentSubmission.objects.filter(assignment=assignment).order_by("id")
+            queryset = (
+                StudentSubmission.objects.select_for_update(of=("self",))
+                .filter(assignment=assignment)
+                .order_by("id")
+            )
             if operation == AIJob.Operation.GRADE:
                 submission = queryset.filter(pk=submission_id).first()
                 if submission is None:
                     raise NotFound()
                 submissions = [submission]
             else:
-                if not options["regrade"]:
-                    queryset = queryset.filter(grading_status__in=("pending", "failed"))
+                if options["regrade"]:
+                    queryset = queryset.exclude(grading_status="finalized").filter(
+                        finalized_at__isnull=True
+                    )
+                else:
+                    queryset = queryset.filter(
+                        grading_status__in=("pending", "failed"), grading_results__isnull=True
+                    )
                 # Inspect only limit+1 rows before rejecting an oversized batch.
                 submissions = list(queryset[: settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS + 1])
                 if len(submissions) > settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS:
-                    raise ValidationError("Too many eligible submissions for one grading batch.")
+                    limit = settings.GRAIDER_AI_MAX_BATCH_SUBMISSIONS
+                    raise ValidationError(
+                        "Too many eligible submissions for one grading batch. "
+                        f"The limit is {limit}. Grade students individually using the actions in Submissions."
+                    )
                 if not submissions:
                     raise ValidationError("There are no eligible submissions to grade.")
             if (
-                assignment.question_parts.filter(part_type="question").count()
+                not options.get("question_part_id")
+                and assignment.question_parts.filter(part_type="question").count()
                 > settings.GRAIDER_AI_MAX_GRADING_QUESTIONS
             ):
                 raise ValidationError("Too many questions for background grading.")
@@ -191,6 +262,11 @@ def enqueue_job(
                     raise JobConflict("Choose explicit regrading to replace existing grades.")
                 if submission.finalized_at is not None or submission.grading_status == "finalized":
                     raise JobConflict("Reopen this finalized submission before regrading.")
+            preview = regrade_preview(submissions, options.get("question_part_id"))
+            if preview["grade_count"] and not options["regrade"]:
+                raise JobConflict("Choose explicit regrading to replace saved grades.")
+            if confirmed_version is not None and confirmed_version != preview["version"]:
+                raise JobConflict("Grades changed. Review the updated count and confirm again.")
         configuration = None
         recipes = []
         for submission in submissions or [None]:
@@ -198,6 +274,9 @@ def enqueue_job(
             recipe = capture_inputs(assignment, child_operation, options, submission, configuration)
             configuration = recipe["configuration"]
             _, targets = execution_plan(recipe)
+            if "impact" in recipe:
+                action = "replace" if operation == AIJob.Operation.QUESTIONS else "regenerate"
+                check_impact(confirmation_version, recipe["impact"], action)
             recipes.append((submission, recipe, targets))
         check_capacity(owner, len(recipes))
         validate_targets([key for _, _, keys in recipes for key in keys])
@@ -334,6 +413,7 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
                 child.finished_at = timezone.now()
                 child.targets.update(active=False)
                 child.save(update_fields=("state", "finished_at", "updated_at"))
+                clear_job_content(child)
             if job.operation == AIJob.Operation.BATCH:
                 # One stale student must not strand other paused/failed students.
                 remaining = (

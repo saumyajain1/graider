@@ -59,8 +59,8 @@ def parse_submissions_csv(assignment, uploaded_file):
         if not student_name:
             continue
 
-        raw_response_text = (row.get(response_field) or "").strip()
-        if not raw_response_text:
+        raw_response_text = row.get(response_field) or ""
+        if not raw_response_text.strip():
             raise CsvImportError(f"Row {row_number} is missing response text.")
         check_text_length(raw_response_text, settings.GRAIDER_MAX_RESPONSE_CHARS, "Response text")
         if len(student_name) > 255:
@@ -126,18 +126,12 @@ def build_assignment_results_csv_response(assignment):
             score = ""
             feedback = ""
             if result is not None:
-                score = (
-                    result.final_score
-                    if result.final_score is not None
-                    else result.ai_score
-                    if result.ai_score is not None
-                    else ""
-                )
+                score = result.score if result.score is not None else ""
                 if result.criterion_results and any(
-                    item["final_score"] is None for item in result.criterion_results
+                    item["score"] is None for item in result.criterion_results
                 ):
                     score = ""
-                feedback = result.final_feedback or result.ai_feedback
+                feedback = result.feedback
             row.extend([score, feedback])
         writer.writerow(row)
 
