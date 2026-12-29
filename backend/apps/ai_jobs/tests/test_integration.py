@@ -11,8 +11,8 @@ from rest_framework.test import APIClient
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
 
-from ..engine import claim_next, run_claim
 from ..models import AIJob, JobState
+from ..scheduler import claim_next, run_claim
 from .test_admission import JobFixtures
 
 
@@ -23,7 +23,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         LLMQuotaLock.objects.get_or_create(pk=1)
         self.client = APIClient()
         self.client.force_authenticate(self.owner)
-        self.readiness = patch("apps.ai_jobs.admission.notify_worker", return_value=True)
+        self.readiness = patch("apps.ai_jobs.views.notify_worker", return_value=True)
         self.readiness.start()
         self.addCleanup(self.readiness.stop)
 
@@ -72,7 +72,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
 
     def test_known_worker_unavailability_never_admits_work_and_ownership_still_applies(self):
         path = f"/api/submissions/{self.submission.id}/grade"
-        with patch("apps.ai_jobs.admission.notify_worker", return_value=False):
+        with patch("apps.ai_jobs.views.notify_worker", return_value=False):
             self.assertEqual(self.client.post(path, {}, format="json").status_code, 503)
             self.client.force_authenticate(self.other)
             self.assertEqual(self.client.post(path, {}, format="json").status_code, 404)

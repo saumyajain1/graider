@@ -12,23 +12,10 @@ from pathlib import Path
 from django.conf import settings
 from django.db import DatabaseError, close_old_connections, connection, connections
 
-from .engine import claim_next, heartbeat, run_claim
 from .models import AIJob, JobState
+from .scheduler import claim_next, heartbeat, run_claim
 
 logger = logging.getLogger(__name__)
-
-
-def notify_worker():
-    if not settings.GRAIDER_AI_JOBS_ENABLED:
-        return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(1)
-            client.connect(settings.GRAIDER_AI_WAKE_SOCKET)
-            client.sendall(b"wake")
-            return client.recv(16) == b"ready"
-    except OSError:
-        return False
 
 
 class Worker:

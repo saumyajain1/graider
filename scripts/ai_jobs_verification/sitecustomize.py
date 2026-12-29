@@ -20,8 +20,8 @@ if os.environ.get("GRAIDER_VERIFY_FAKE_AI") == "true":
         from django.db import transaction
         from fake_provider import event
 
-        from apps.ai_jobs import engine
-        from apps.ai_jobs.runtime import Worker
+        from apps.ai_jobs import scheduler
+        from apps.ai_jobs.worker import Worker
 
         original_run = Worker.run
 
@@ -33,11 +33,11 @@ if os.environ.get("GRAIDER_VERIFY_FAKE_AI") == "true":
             return original_run(self, **kwargs)
 
         Worker.run = scoring_run
-        original_publish = engine.publish
+        original_publish = scheduler.publish
 
         def scoring_publish(job):
             result = original_publish(job)
             transaction.on_commit(lambda: event("published", job_id=str(job.id)))
             return result
 
-        engine.publish = scoring_publish
+        scheduler.publish = scoring_publish

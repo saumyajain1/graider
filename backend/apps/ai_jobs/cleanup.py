@@ -8,8 +8,8 @@ from django.utils import timezone
 
 from apps.grading.models import LLMUsage
 
+from .job_management import lock_coordinator
 from .models import ACTIVE_STATES, AIJob, JobState
-from .services import lock_coordinator
 
 TERMINAL_STATES = (JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.SUPERSEDED)
 

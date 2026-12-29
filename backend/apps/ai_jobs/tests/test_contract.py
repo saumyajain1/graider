@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from django.test import SimpleTestCase
 
-from ..recipes import execute_recipe
+from ..execution import execute_recipe
 
 FIXTURE = Path(__file__).with_name("prompt_v3.json")
 

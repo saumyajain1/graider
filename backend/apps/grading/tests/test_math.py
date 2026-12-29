@@ -3,7 +3,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from rest_framework.exceptions import ValidationError
 
-from ..serializers import MappedAnswerEditSerializer, SubmissionCreateSerializer
+from ..api.review import MappedAnswerEditSerializer
+from ..api.submissions import SubmissionCreateSerializer
 from ..services.submission_io import parse_submissions_csv
 
 

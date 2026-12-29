@@ -1,26 +1,27 @@
 from django.urls import path
 
-from .views import (
-    AssignmentExportCsvView,
-    AssignmentGradeAllView,
-    GradingResultDetailView,
-    MappedAnswerEditView,
+from .api.commands import AssignmentGradeAllView, SubmissionGradeView
+from .api.reference_answers import (
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
     ReferenceAnswerListCreateView,
+)
+from .api.review import (
+    GradingResultDetailView,
+    MappedAnswerEditView,
     RemovedQuestionNoticeView,
-    RubricCriterionDetailView,
-    RubricGenerateView,
-    RubricListCreateView,
-    SubmissionDetailView,
     SubmissionFinalizeView,
-    SubmissionGradeView,
     SubmissionGradingView,
+    SubmissionReopenView,
+)
+from .api.rubrics import RubricCriterionDetailView, RubricGenerateView, RubricListCreateView
+from .api.submissions import (
+    AssignmentExportCsvView,
+    SubmissionDetailView,
     SubmissionImportCsvView,
     SubmissionImportFileView,
     SubmissionImportListView,
     SubmissionListCreateView,
-    SubmissionReopenView,
     SubmissionResponseFileView,
 )
 

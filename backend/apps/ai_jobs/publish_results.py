@@ -5,9 +5,10 @@ from ai.output_schemas import (
     GeneratedReferenceAnswerSchema,
     GeneratedRubricSchema,
 )
+from common.fingerprints import fingerprint
 
 from apps.assignments.models import Assignment, QuestionPart
-from apps.assignments.serializers import build_part_key
+from apps.assignments.questions import build_part_key
 from apps.grading.models import (
     GradingResult,
     ReferenceAnswer,
@@ -18,8 +19,8 @@ from apps.grading.models import (
 from apps.grading.services.review import calculate_submission_total
 from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
 
+from .job_inputs import capture_inputs, inputs_unchanged
 from .models import AIJob
-from .snapshots import capture_inputs, fingerprint, inputs_unchanged
 
 
 def inputs_match(job):

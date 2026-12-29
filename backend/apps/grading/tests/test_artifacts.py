@@ -125,7 +125,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(job.error_message, "AI request failed. Please try again.")
 
     def test_quota_exhaustion_pauses_accepted_job(self):
-        from ..services.usage import LLMQuotaExceeded
+        from apps.ai_jobs.usage import LLMQuotaExceeded
 
         self.ai_outputs["reference_answer"] = LLMQuotaExceeded(
             "Your daily AI allowance is used up."

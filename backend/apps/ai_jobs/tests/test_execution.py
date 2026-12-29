@@ -30,17 +30,18 @@ from openai import APIConnectionError, RateLimitError
 from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
+from apps.ai_jobs.usage import reserve_usage
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage, SubmissionAnswerPart
-from apps.grading.services.usage import reserve_usage
 from apps.grading.tests.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
 
-from ..accounting import AttemptAccounting, RecipeService
-from ..engine import claim_next, heartbeat, run_claim
+from ..execution import execute_recipe
+from ..job_management import JobConflict, cancel_job, retry_job
 from ..models import AIJob, AIJobAttempt, AIJobStep, JobState
-from ..recipes import execute_recipe
-from ..runtime import Worker, notify_worker
+from ..notifications import notify_worker
+from ..scheduler import claim_next, heartbeat, run_claim
 from ..serializers import JobDetailSerializer
-from ..services import JobConflict, cancel_job, retry_job
+from ..usage import AttemptAccounting, RecipeService
+from ..worker import Worker
 from .test_admission import JobFixtures
 
 
@@ -266,7 +267,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
 
         step_id, token = claim_next()
         step = AIJobStep.objects.select_related("job").get(pk=step_id)
-        with patch("apps.ai_jobs.accounting.reserve_usage", wraps=reserve_usage) as reserve:
+        with patch("apps.ai_jobs.usage.reserve_usage", wraps=reserve_usage) as reserve:
             execute_recipe(step, RecipeService(step, token, client=self.provider_client))
         self.assertGreater(reserve.call_args.kwargs["estimated_tokens"], 8192 + 2 * 4096)
         parts = self.calls[0]["messages"][-1]["content"]
@@ -757,7 +758,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
                 except Exception as exc:
                     errors.append(exc)
 
-            with patch("apps.ai_jobs.runtime.claim_next", wraps=claim_next) as scan:
+            with patch("apps.ai_jobs.worker.claim_next", wraps=claim_next) as scan:
                 thread = threading.Thread(target=run)
                 thread.start()
                 try:
@@ -892,7 +893,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         claim = claim_next()
         with (
             patch(
-                "apps.ai_jobs.accounting.AttemptAccounting.finish",
+                "apps.ai_jobs.usage.AttemptAccounting.finish",
                 side_effect=DatabaseError("simulated outage"),
             ),
             self.assertRaises(DatabaseError),

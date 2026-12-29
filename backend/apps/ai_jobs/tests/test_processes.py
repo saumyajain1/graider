@@ -22,10 +22,10 @@ from django.utils import timezone
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
 from config.ai_config import OPERATION_OUTPUT_CAPS
 
+from ..execution import execute_recipe
+from ..job_management import JobConflict, retry_job
 from ..models import AIJob, AIJobStep
-from ..recipes import execute_recipe
-from ..runtime import notify_worker
-from ..services import JobConflict, retry_job
+from ..notifications import notify_worker
 from .test_admission import JobFixtures
 
 HELPER = Path(__file__).resolve().parents[4] / "scripts/ai_jobs_verification/worker_process.py"

@@ -9,14 +9,15 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.ai_jobs.admission import background_response
+from apps.ai_jobs.job_management import lock_coordinator
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
-from apps.ai_jobs.services import lock_coordinator
+from apps.ai_jobs.views import background_response
 from apps.grading.services import saved_work
 from config.schema import api_schema
 
 from .models import Assignment, QuestionPart
+from .questions import normalize_question_order
 from .serializers import (
     AssignmentSerializer,
     QuestionApprovalSerializer,
@@ -27,13 +28,6 @@ from .serializers import (
     SourcePreviewSerializer,
     UploadLimitsSerializer,
 )
-
-
-def normalize_question_order(assignment):
-    for index, question in enumerate(assignment.question_parts.order_by("display_order", "id")):
-        if question.display_order != index:
-            question.display_order = index
-            question.save(update_fields=("display_order", "updated_at"))
 
 
 class TeacherScopedView(APIView):

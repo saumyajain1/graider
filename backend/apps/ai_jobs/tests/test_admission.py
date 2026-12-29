@@ -5,6 +5,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 from common.confirmation import ConfirmationRequired
+from common.fingerprints import fingerprint
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -23,9 +24,8 @@ from apps.grading.models import (
 )
 from apps.grading.services.saved_work import impact_version
 
+from ..job_management import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
 from ..models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
-from ..services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
-from ..snapshots import fingerprint
 
 
 class JobFixtures:
@@ -362,10 +362,10 @@ class AdmissionTests(JobFixtures, TestCase):
         self.assertEqual(AIJob.objects.count(), 2)
 
     def test_failure_during_child_creation_rolls_back_parent_and_previous_children(self):
-        from .. import services
+        from .. import job_management
 
         self.make_submission("Student Two")
-        create = services.create_job
+        create = job_management.create_job
         calls = 0
 
         def fail_third(*args, **kwargs):
@@ -376,7 +376,7 @@ class AdmissionTests(JobFixtures, TestCase):
             return create(*args, **kwargs)
 
         with (
-            patch("apps.ai_jobs.services.create_job", side_effect=fail_third),
+            patch("apps.ai_jobs.job_management.create_job", side_effect=fail_third),
             self.assertRaises(IntegrityError),
         ):
             self.enqueue("grade_batch")

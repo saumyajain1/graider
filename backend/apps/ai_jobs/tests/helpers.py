@@ -5,16 +5,16 @@ from unittest.mock import patch
 
 from django.db import connection
 
-from ..engine import claim_next, run_claim
+from ..job_management import enqueue_job
 from ..models import AIJobCoordinator
-from ..services import enqueue_job
+from ..scheduler import claim_next, run_claim
 
 
 class JobExecutionMixin:
     def setUp(self):
         super().setUp()
         self.enterContext(self.settings(GRAIDER_AI_JOBS_ENABLED=True))
-        self.enterContext(patch("apps.ai_jobs.admission.notify_worker", return_value=True))
+        self.enterContext(patch("apps.ai_jobs.views.notify_worker", return_value=True))
         AIJobCoordinator.objects.get_or_create(pk=1)
         self.ai_outputs = {}
         self.atomic_depth = len(connection.atomic_blocks)
@@ -32,7 +32,7 @@ class JobExecutionMixin:
             return kwargs["response_format"].model_validate(output)
 
         self.ai_provider = self.enterContext(
-            patch("apps.ai_jobs.accounting.RecipeService.parse", side_effect=reply)
+            patch("apps.ai_jobs.usage.RecipeService.parse", side_effect=reply)
         )
 
     def confirm_replacement(self, url, payload):

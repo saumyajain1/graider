@@ -291,7 +291,7 @@ def main():
                     ),
                 )
             if timed_only:
-                from apps.ai_jobs.services import enqueue_job
+                from apps.ai_jobs.job_management import enqueue_job
 
                 parent, _ = enqueue_job(
                     owner=teacher, operation=AIJob.Operation.BATCH, assignment_id=assignment.id
@@ -299,8 +299,8 @@ def main():
                 if args.scoring_only:
                     from django.test import override_settings
 
-                    from apps.ai_jobs.engine import claim_next, run_claim
                     from apps.ai_jobs.models import AIJobStep
+                    from apps.ai_jobs.scheduler import claim_next, run_claim
 
                     sys.path.insert(0, str(ROOT / "scripts/ai_jobs_verification"))
                     from fake_provider import install

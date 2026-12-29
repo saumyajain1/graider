@@ -19,10 +19,9 @@ from openai import APITimeoutError, RateLimitError
 from pydantic import BaseModel
 
 from apps.accounts.models import User
-
-from ..models import LLMQuotaLock, LLMUsage
-from ..services import usage as usage_service
-from ..services.usage import LLMQuotaExceeded, finish_usage, reserve_usage
+from apps.ai_jobs import usage as usage_service
+from apps.ai_jobs.usage import LLMQuotaExceeded, finish_usage, reserve_usage
+from apps.grading.models import LLMQuotaLock, LLMUsage
 
 
 class Reply(BaseModel):

@@ -1,5 +1,7 @@
 import re
 
+from rest_framework import serializers
+
 MATH_WARNING = "Check unmatched math delimiters in the saved text."
 
 
@@ -15,3 +17,8 @@ def math_warning(text):
         else:
             return MATH_WARNING
     return MATH_WARNING if closing else ""
+
+
+def validate_math(value):
+    if warning := math_warning(value):
+        raise serializers.ValidationError(warning)

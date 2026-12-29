@@ -1,6 +1,9 @@
 """Durable admission/control only. Execution and provider calls belong to the worker."""
 
+from typing import TypedDict
+
 from common.confirmation import check_impact
+from common.fingerprints import fingerprint
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -9,6 +12,12 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from apps.assignments.models import Assignment
 from apps.grading.models import GradingResult, StudentSubmission
 
+from .job_inputs import (
+    SNAPSHOT_VERSION,
+    capture_inputs,
+    execution_plan,
+    inputs_unchanged,
+)
 from .models import (
     ACTIVE_STATES,
     RETRYABLE_STATES,
@@ -19,13 +28,15 @@ from .models import (
     AIJobTarget,
     JobState,
 )
-from .snapshots import (
-    SNAPSHOT_VERSION,
-    capture_inputs,
-    execution_plan,
-    fingerprint,
-    inputs_unchanged,
-)
+from .notifications import notify_worker
+
+
+class JobOptions(TypedDict, total=False):
+    replace_existing: bool
+    use_pdf: bool
+    regrade: bool
+    question_part_id: int | None
+    answer_updated_at: str
 
 
 class JobConflict(APIException):
@@ -132,7 +143,7 @@ def enqueue_job(
     operation,
     assignment_id,
     submission_id=None,
-    options=None,
+    options: JobOptions | None = None,
     request_key=None,
     confirmation_version="",
 ):
@@ -203,7 +214,6 @@ def enqueue_job(
     )
     with transaction.atomic():
         lock_coordinator()
-        from .runtime import notify_worker
 
         transaction.on_commit(notify_worker)
         if request_key:
@@ -324,7 +334,6 @@ def owned_job(owner, job_id):
 def cancel_job(*, owner, job_id):
     with transaction.atomic():
         lock_coordinator()
-        from .runtime import notify_worker
 
         transaction.on_commit(notify_worker)
         job = owned_job(owner, job_id)
@@ -359,7 +368,6 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
     stale = []
     with transaction.atomic():
         lock_coordinator()
-        from .runtime import notify_worker
 
         transaction.on_commit(notify_worker)
         job = owned_job(owner, job_id)

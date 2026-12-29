@@ -11,8 +11,8 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
+from apps.ai_jobs.job_inputs import capture_inputs
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.snapshots import capture_inputs
 from apps.assignments.models import Assignment
 from apps.grading.models import StudentSubmission, SubmissionImport
 

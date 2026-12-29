@@ -73,8 +73,8 @@ def main():
         from django.db import connections
 
         from apps.accounts.models import User
+        from apps.ai_jobs.job_management import enqueue_job
         from apps.ai_jobs.models import AIJobAttempt
-        from apps.ai_jobs.services import enqueue_job
         from apps.assignments.models import Assignment, QuestionPart
         from apps.grading.models import LLMUsage, ReferenceAnswer
 

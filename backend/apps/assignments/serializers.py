@@ -1,4 +1,4 @@
-from common.math_text import math_warning
+from common.math_text import validate_math
 from common.uploads import (
     check_file_size,
     check_text_length,
@@ -12,18 +12,9 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .models import Assignment, QuestionPart
+from .questions import build_part_key
 from .readiness import has_pending_approvals
 from .services import extract_assignment_source, is_supported_text_upload
-
-
-def build_part_key(assignment):
-    existing_keys = set(assignment.question_parts.values_list("part_key", flat=True))
-    index = 1
-    while True:
-        candidate = f"Q{index}"
-        if candidate not in existing_keys:
-            return candidate
-        index += 1
 
 
 class AssignmentSerializer(serializers.ModelSerializer):
@@ -213,11 +204,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
     def get_submission_count(self, obj) -> int:
         submissions = getattr(obj, "submissions", None)
         return submissions.count() if submissions is not None else 0
-
-
-def validate_math(value):
-    if warning := math_warning(value):
-        raise serializers.ValidationError(warning)
 
 
 class QuestionPartSerializer(serializers.ModelSerializer):

@@ -1,3 +1,4 @@
+from django.conf import settings
 from drf_spectacular.utils import OpenApiResponse
 from rest_framework.generics import GenericAPIView, ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -6,15 +7,35 @@ from rest_framework.response import Response
 
 from config.schema import APIErrorSerializer, api_schema
 
+from .job_management import WorkerUnavailable, cancel_job, enqueue_job, retry_job
 from .models import ACTIVE_STATES, AIJob
-from .runtime import notify_worker
+from .notifications import notify_worker
 from .serializers import (
     JobDetailSerializer,
     JobFilterSerializer,
     JobRetrySerializer,
     JobSummarySerializer,
 )
-from .services import WorkerUnavailable, cancel_job, retry_job
+
+
+def background_response(request, operation, assignment, *, options, submission=None):
+    if not settings.GRAIDER_AI_JOBS_ENABLED:
+        raise WorkerUnavailable("AI processing is paused for maintenance. Please try again later.")
+    if not notify_worker():
+        raise WorkerUnavailable()
+    if options.get("regrade"):
+        options = {"grade_version": "", **options}
+    job, _ = enqueue_job(
+        owner=request.user,
+        operation=operation,
+        assignment_id=assignment.id,
+        submission_id=submission.id if submission else None,
+        options=options,
+        confirmation_version=request.headers.get("X-Confirm-Impact", ""),
+        request_key=request.headers.get("Idempotency-Key"),
+    )
+    return Response(JobDetailSerializer(job).data, status=202)
+
 
 CONFLICT = {409: OpenApiResponse(APIErrorSerializer, description="Job state or inputs conflict.")}
 
