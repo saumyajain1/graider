@@ -153,7 +153,7 @@ Check whether adding, editing, deleting, or regenerating criteria would affect s
 
 ### 7. Merge the submission queue and student review list into one Submissions page
 
-Make **Submissions** the single assignment submission list. Move review progress and CSV export onto the existing submissions page. Put **Add submissions**, **Grade all**, and **Export CSV** above the table. Collapse manual entry, file uploads, CSV imports, and import history under **Add submissions**. Reuse `SubmissionTable`, live job progress, error messages, grading eligibility checks, and regrade confirmations. Return per-student flag counts using aggregate queries in the submissions API.
+Make **Submissions** the single assignment submission list. Move review progress and CSV export onto the existing submissions page. Put **Add submissions**, **Grade all**, and **Export CSV** above the table. Collapse manual entry, file uploads, CSV imports, and import history under **Add**. Reuse `SubmissionTable`, live job progress, error messages, grading eligibility checks, and regrade confirmations. Return per-student flag counts using aggregate queries in the submissions API.
 
 Keep the individual student review page for inspecting answers, editing mapped answers, editing marks and feedback, and finalizing. Replace the two back links with **Back to submissions**. Update dashboard links, workflow navigation, and page titles to point to the combined student list.
 
@@ -176,7 +176,7 @@ Store each question, context block, reference answer, rubric description, mapped
 
 - **Student input.** Preserve the original upload or pasted text. During mapping, transcribe notation faithfully, retain mistakes, and flag ambiguous symbols. Keep readable work available for grading even if the notation is malformed.
 - **AI output.** Use Pydantic to check response structure and balanced delimiters. Share the delimiter check with teacher API validation. Surface malformed spans for correction and preserve their source. Delimiter checks cannot establish mathematical correctness or KaTeX compatibility.
-- **Teacher edits.** Show formatted content by default. Click the content or use a keyboard-accessible Edit or Edit answer button to open the source with live preview, basic math shortcuts, Save, and Cancel. Highlight errors while typing and protect unsaved drafts.
+- **Teacher edits.** Show formatted content by default. Click or tab into the bordered field to edit the source with live preview and math shortcuts. Leaving the field shows formatted content and keeps the draft until Save. Highlight errors while typing and protect unsaved drafts.
 - **Rendering.** Use one shared KaTeX component with trust disabled. Render only explicitly delimited math. Catch errors per expression, show the affected source as escaped text with a brief warning, and keep the surrounding content readable. Grading can run before anyone opens the UI.
 
 **Completion criteria**

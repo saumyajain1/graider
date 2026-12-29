@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentProps } from 'react'
 import 'katex/dist/katex.min.css'
 import { hasMathStart, mathParts } from '../lib/math'
 
@@ -65,30 +65,39 @@ function MathHelp() {
 export function MathField({
   value,
   onChange,
-  open = false,
   ...props
 }: Omit<ComponentProps<'textarea'>, 'value' | 'onChange'> & {
   value: string
   onChange: (value: string) => void
-  open?: boolean
 }) {
-  const [original, setOriginal] = useState<string | null>(null)
+  const [focused, setFocused] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const disabled = props.disabled
-  if (!open && original === null)
-    return (
-      <span className="block min-w-0 py-2">
-        <MathText>{value || props.placeholder || 'No feedback'}</MathText>
-        <button
-          type="button"
-          disabled={disabled}
-          className="mt-2 font-semibold text-fuchsia-800 underline"
-          onClick={() => setOriginal(value)}
-        >
-          Edit
-        </button>
-      </span>
-    )
+  const math = hasMathStart(value)
+  const showFormatted = math && !focused
+  const group = useRef<HTMLSpanElement>(null)
+  const pointerDown = useRef(false)
+  // Closing the toolbar on mouse-down can move Save before the click reaches it.
+  useEffect(() => {
+    if (!focused) return
+    function press() {
+      pointerDown.current = true
+    }
+    function release() {
+      pointerDown.current = false
+      requestAnimationFrame(() => {
+        if (group.current && !group.current.contains(document.activeElement)) setFocused(false)
+      })
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('pointerup', release, true)
+    document.addEventListener('pointercancel', release, true)
+    return () => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('pointerup', release, true)
+      document.removeEventListener('pointercancel', release, true)
+    }
+  }, [focused])
   function insert(template: string) {
     const field = input.current!
     const start = field.selectionStart
@@ -102,49 +111,48 @@ export function MathField({
     })
   }
   return (
-    <span className="group/math block min-w-0 space-y-2">
-      <textarea
-        {...props}
-        autoFocus={!open}
-        ref={input}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className={'block w-full ' + props.className}
-      />
-      <span className="hidden flex-wrap gap-3 text-sm text-fuchsia-800 group-focus-within/math:flex">
-        <MathHelp />
-        {Object.entries({
-          Inline: '\\(|\\)',
-          Display: '\\[|\\]',
-          Fraction: '\\(\\frac{|}{}\\)',
-          Root: '\\(\\sqrt{|}\\)',
-        }).map(([name, template]) => (
-          <button key={name} type="button" disabled={disabled} onClick={() => insert(template)}>
-            {name}
-          </button>
-        ))}
+    <span
+      ref={group}
+      className="block min-w-0"
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!pointerDown.current && !event.currentTarget.contains(event.relatedTarget))
+          setFocused(false)
+      }}
+    >
+      <span className="relative block">
+        {showFormatted && (
+          <span aria-hidden="true" className={'block w-full bg-white ' + props.className}>
+            <MathText>{value}</MathText>
+          </span>
+        )}
+        <textarea
+          {...props}
+          ref={input}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={`block w-full bg-white ${props.className ?? ''} ${showFormatted ? 'absolute inset-0 h-full cursor-text opacity-0' : ''}`}
+        />
       </span>
-      {hasMathStart(value) && (
-        <span className="block rounded-xl bg-slate-50 p-3 font-normal">
-          <strong className="text-xs">Preview</strong>
-          <MathText>{value}</MathText>
+      {focused && (
+        <span className="mt-2 flex flex-wrap gap-3 text-sm text-fuchsia-800">
+          <MathHelp />
+          {Object.entries({
+            Inline: '\\(|\\)',
+            Display: '\\[|\\]',
+            Fraction: '\\(\\frac{|}{}\\)',
+            Root: '\\(\\sqrt{|}\\)',
+          }).map(([name, template]) => (
+            <button key={name} type="button" disabled={disabled} onClick={() => insert(template)}>
+              {name}
+            </button>
+          ))}
         </span>
       )}
-      {original !== null && (
-        <span className="flex gap-4 text-sm">
-          <button type="button" disabled={disabled} onClick={() => setOriginal(null)}>
-            Done
-          </button>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              onChange(original)
-              setOriginal(null)
-            }}
-          >
-            Cancel
-          </button>
+      {focused && math && (
+        <span className="mt-2 block rounded-xl bg-slate-50 p-3 font-normal">
+          <strong className="text-xs">Preview</strong>
+          <MathText>{value}</MathText>
         </span>
       )}
     </span>

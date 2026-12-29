@@ -67,7 +67,6 @@ function RubricCriterionEditor({
           placeholder="Name (optional)"
         />
         <MathField
-          open
           rows={2}
           value={description}
           onChange={(source) => setDescription(source)}
@@ -225,7 +224,6 @@ function RubricQuestionSection({
             placeholder="Name (optional)"
           />
           <MathField
-            open
             rows={2}
             value={newCriterion.description}
             onChange={(source) =>

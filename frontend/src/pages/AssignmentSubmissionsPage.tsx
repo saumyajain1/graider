@@ -310,17 +310,21 @@ export function AssignmentSubmissionsPage() {
               <p className="text-sm font-medium text-slate-600">{assignment.title}</p>
               <h1 className="mt-2 section-title">Submissions</h1>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                aria-label={intakeOpen ? 'Close submission forms' : 'Add submissions'}
                 aria-expanded={intakeOpen}
                 aria-controls="submission-intake"
-                className="workflow-button"
+                className="workflow-button h-8 rounded-lg px-3 py-0"
+                title="Add submissions"
                 onClick={() => setIntakeOpen(!intakeOpen)}
               >
-                {intakeOpen ? 'Hide submission forms' : 'Add submissions'}
+                {intakeOpen ? 'Close' : 'Add'}
               </button>
+              <span className="ml-2 text-sm font-medium text-slate-600">Class</span>
               <AIButton
+                aria-label="Grade all eligible submissions"
                 job={batchJob}
                 busy={gradeAllMutation.isPending}
                 disabled={
@@ -334,14 +338,14 @@ export function AssignmentSubmissionsPage() {
                   jobs.hasOperation('grade_submission', assignmentId)
                 }
                 onClick={() => gradeAllMutation.mutate(undefined)}
-                className="shrink-0"
+                className="h-8 shrink-0 rounded-lg px-3 py-0"
               >
-                {gradeAllMutation.isPending ? 'Grading class...' : 'Grade all'}
+                {gradeAllMutation.isPending ? 'Grading…' : 'Grade'}
               </AIButton>
               {submissions.some((row) => row.has_grades && row.grading_status !== 'finalized') && (
                 <button
                   type="button"
-                  className="text-sm font-semibold text-fuchsia-900 disabled:opacity-50"
+                  className="workflow-button h-8 rounded-lg px-3 py-0"
                   disabled={
                     !gradingReady ||
                     drafts.isSaving ||
@@ -350,14 +354,19 @@ export function AssignmentSubmissionsPage() {
                     jobs.hasOperation('grade_batch', assignmentId) ||
                     jobs.hasOperation('grade_submission', assignmentId)
                   }
+                  aria-label="Regrade class"
                   onClick={() => void confirmRegrade()}
                 >
-                  Regrade class
+                  Regrade
                 </button>
               )}
 
-              <a className="workflow-button" href={`/api/assignments/${assignment.id}/export.csv`}>
-                Export CSV
+              <a
+                className="workflow-button h-8 rounded-lg px-3 py-0"
+                title="Export CSV"
+                href={`/api/assignments/${assignment.id}/export.csv`}
+              >
+                Export
               </a>
             </div>
           </div>
@@ -382,7 +391,7 @@ export function AssignmentSubmissionsPage() {
             </span>
           </div>
           <p className="mt-3 text-sm text-slate-600">
-            Grade all includes {stats.eligible} eligible ungraded{' '}
+            Grade applies to {stats.eligible} eligible ungraded{' '}
             {stats.eligible === 1 ? 'submission' : 'submissions'} across the assignment, regardless
             of filters. The CSV includes every student’s status, total, marks and feedback.
           </p>
@@ -575,9 +584,9 @@ export function AssignmentSubmissionsPage() {
                     ) ||
                     (!manualForm.raw_response_text.trim() && !manualForm.response_file)
                   }
-                  className="mt-5 rounded-full bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-5 rounded-lg bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {createMutation.isPending ? 'Adding...' : 'Add submission'}
+                  {createMutation.isPending ? 'Adding...' : 'Add'}
                 </button>
               </fieldset>
             </form>
@@ -626,9 +635,9 @@ export function AssignmentSubmissionsPage() {
                 <button
                   type="submit"
                   disabled={!csvFile || importMutation.isPending}
-                  className="mt-5 rounded-full border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-950 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 transition hover:border-slate-950 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {importMutation.isPending ? 'Importing...' : 'Import submissions'}
+                  {importMutation.isPending ? 'Importing...' : 'Import'}
                 </button>
                 {importsQuery.isError ? (
                   <div className="mt-5">
@@ -681,6 +690,7 @@ export function AssignmentSubmissionsPage() {
                   submission.grading_status === 'grading'
                 return (
                   <AIButton
+                    className="h-8 gap-1 rounded-lg px-3 py-0"
                     job={jobs.forSubmission(submission.id)}
                     aria-label={`${submission.has_grades ? 'Regrade' : 'Grade'} ${submission.student_name} with AI`}
                     busy={busy}

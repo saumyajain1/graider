@@ -317,7 +317,7 @@ export function SubmissionTable({
               ))}
               <th
                 scope="col"
-                className="bg-slate-50 px-3 py-4 md:sticky md:right-0 md:shadow-[-1px_0_0_0_#e2e8f0]"
+                className="bg-slate-50 px-3 py-4 text-right md:sticky md:right-0 md:shadow-[-1px_0_0_0_#e2e8f0]"
               >
                 Actions
               </th>
@@ -325,10 +325,10 @@ export function SubmissionTable({
           </thead>
           <tbody className="divide-y divide-slate-200">
             {rows.map((row) => (
-              <tr key={row.id} className="align-top hover:bg-fuchsia-50/40">
+              <tr key={row.id} className="align-middle hover:bg-fuchsia-50/40">
                 <th
                   scope="row"
-                  className="min-w-36 max-w-64 break-words px-3 py-4 font-medium text-slate-950"
+                  className="min-w-36 max-w-64 break-words px-3 py-2 font-medium text-slate-950"
                 >
                   <Link
                     className="font-semibold hover:underline"
@@ -337,13 +337,13 @@ export function SubmissionTable({
                     {row.student_name}
                   </Link>
                 </th>
-                <td className="max-w-56 break-words px-3 py-4 text-slate-600">
+                <td className="max-w-56 break-words px-3 py-2 text-slate-600">
                   {row.student_identifier || '—'}
                 </td>
-                <td className="whitespace-nowrap px-3 py-4 tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">
                   {row.total_score ?? 'Ungraded'}
                 </td>
-                <td className="min-w-32 px-3 py-4">
+                <td className="min-w-32 px-3 py-2">
                   <span className="whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold">
                     {row.status}
                   </span>
@@ -358,14 +358,14 @@ export function SubmissionTable({
                     </p>
                   )}
                 </td>
-                <td className="px-3 py-4 text-slate-600">{sourceNames[row.upload_source]}</td>
-                <td className="whitespace-nowrap px-3 py-4 text-slate-600">
+                <td className="px-3 py-2 text-slate-600">{sourceNames[row.upload_source]}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-slate-600">
                   <time dateTime={row.created_at}>
                     {new Date(row.created_at).toLocaleDateString()}
                   </time>
                 </td>
                 {flagTypes.map((flag) => (
-                  <td key={flag} className="px-3 py-4 text-center tabular-nums">
+                  <td key={flag} className="px-3 py-2 text-center tabular-nums">
                     <span
                       className={
                         row[flag]
@@ -386,15 +386,15 @@ export function SubmissionTable({
                     </span>
                   </td>
                 ))}
-                <td className="bg-white px-3 py-3 md:sticky md:right-0 md:shadow-[-1px_0_0_0_#e2e8f0]">
-                  <div className="flex items-center gap-2">
+                <td className="bg-white px-3 py-2 md:sticky md:right-0 md:shadow-[-1px_0_0_0_#e2e8f0]">
+                  <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                     {row.grading_status !== 'finalized' && gradeAction(row)}
                     <Link
                       aria-label={`Review ${row.student_name}`}
                       to={`/assignments/${assignmentId}/review/${row.id}`}
-                      className="rounded-full border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:border-fuchsia-700 hover:text-fuchsia-700"
+                      className="inline-flex h-8 items-center rounded-lg bg-violet-50 px-3 text-sm font-semibold leading-none text-violet-900 ring-1 ring-inset ring-violet-200 transition hover:bg-violet-100 hover:ring-violet-400"
                     >
-                      {row.grading_status === 'finalized' ? 'Review / reopen' : 'Review'}
+                      Review
                     </Link>
                   </div>
                 </td>
