@@ -1,10 +1,16 @@
 import { keys } from '../api/queries'
-import { useEffect, useRef, type PropsWithChildren } from 'react'
+import { useEffect, useRef, useState, type PropsWithChildren } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { discoverJobs, setAIActionOwner, type AIJob } from '../api/jobs'
-import { activeJobStates, coversQuestion, flattenJobs, pollingDelay } from '../lib/aiJobs'
+import {
+  activeJobStates,
+  coversQuestion,
+  flattenJobs,
+  pollingDelay,
+  publications,
+} from '../lib/aiJobs'
 import { useWorkflowDrafts } from '../hooks/useDraftSaves'
 
 import { AIJobContext, type JobContext } from '../hooks/useAIJobs'
@@ -32,6 +38,8 @@ export function AIJobsProvider({ userId, children }: PropsWithChildren<{ userId:
   const refresh = () => {
     void query.refetch()
   }
+  const [started] = useState(() => Date.now())
+  const initial = useRef(true)
   const seen = useRef(new Set<string>())
   const waiting = useRef(new Map<string, AIJob>())
   useEffect(() => {
@@ -43,30 +51,35 @@ export function AIJobsProvider({ userId, children }: PropsWithChildren<{ userId:
     }
   }, [query.error, client])
   useEffect(() => {
-    const complete = flattenJobs(query.data ?? []).filter(
-      (job) => job.state === 'succeeded' && job.operation !== 'grade_batch',
-    )
-    for (const job of complete) {
-      if (seen.current.has(job.id)) continue
+    if (!query.data) return
+    const completed = publications(query.data, initial.current ? started : undefined)
+    if (initial.current) {
+      const recent = new Set(completed.map((job) => job.id))
+      for (const job of publications(query.data)) {
+        if (!recent.has(job.id)) seen.current.add(job.id)
+      }
+      initial.current = false
+    }
+    const changed = new Set<string>()
+    for (const job of completed) {
+      if (job.assignment_id === null || seen.current.has(job.id)) continue
       seen.current.add(job.id)
+      changed.add(String(job.assignment_id))
       waiting.current.set(job.id, job)
-      // Roster and dashboard updates never replace editor drafts.
-      void client.invalidateQueries({ queryKey: keys.dashboard, exact: true })
-      void client.invalidateQueries({
-        queryKey: keys.assignment(String(job.assignment_id), 'submissions'),
-        exact: true,
-      })
     }
-    if (isDirty() || isSaving) return
-    for (const job of waiting.current.values()) {
-      void client.invalidateQueries({ queryKey: keys.assignment(String(job.assignment_id)) })
-      if (job.submission_id)
-        void client.invalidateQueries({
-          queryKey: keys.review(String(job.submission_id)),
-        })
+    if (changed.size) void client.invalidateQueries({ queryKey: keys.dashboard, exact: true })
+    if (isDirty() || isSaving) {
+      for (const id of changed)
+        void client.invalidateQueries({ queryKey: keys.assignment(id, 'submissions'), exact: true })
+      return
     }
+    const pending = [...waiting.current.values()]
+    for (const id of new Set(pending.map((job) => String(job.assignment_id))))
+      void client.invalidateQueries({ queryKey: keys.assignment(id) })
+    for (const id of new Set(pending.map((job) => job.submission_id)))
+      if (id !== null) void client.invalidateQueries({ queryKey: keys.review(String(id)) })
     waiting.current.clear()
-  }, [query.data, hasChanges, isSaving, isDirty, client])
+  }, [query.data, hasChanges, isSaving, isDirty, client, started])
   const jobs = query.data ?? []
   const active = flattenJobs(jobs).filter((job) => activeJobStates.includes(job.state))
   const value: JobContext = {
