@@ -148,10 +148,6 @@ export function DashboardPage() {
                   </span>
                 </div>
 
-                <p className="mt-4 line-clamp-3 text-sm leading-6 text-slate-600">
-                  {assignment.description || 'No description yet.'}
-                </p>
-
                 <div className="mt-5 flex flex-wrap gap-3 text-xs font-medium text-slate-500">
                   <span className="rounded-full bg-slate-100 px-3 py-1">
                     {assignment.question_count} questions

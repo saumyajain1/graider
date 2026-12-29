@@ -52,6 +52,16 @@ class Assignment(models.Model):
             return self.WorkflowStatus.QUESTIONS_READY
         if not ready.rubric_ready:
             return self.WorkflowStatus.REFERENCE_ANSWERS_READY
+        if hasattr(self, "student_count"):
+            if not self.student_count:
+                return self.WorkflowStatus.RUBRIC_READY
+            if self.final_count == self.student_count:
+                return self.WorkflowStatus.FINALIZED
+            return (
+                self.WorkflowStatus.REVIEW_READY
+                if self.review_count
+                else self.WorkflowStatus.SUBMISSIONS_UPLOADED
+            )
         submissions = getattr(self, "submissions", None)
         if submissions is not None and submissions.exists():
             if not submissions.exclude(grading_status="finalized").exists():

@@ -14,7 +14,12 @@ from .api.review import (
     SubmissionGradingView,
     SubmissionReopenView,
 )
-from .api.rubrics import RubricCriterionDetailView, RubricGenerateView, RubricListCreateView
+from .api.rubrics import (
+    RubricCriterionCreateView,
+    RubricCriterionDetailView,
+    RubricGenerateView,
+    RubricListCreateView,
+)
 from .api.submissions import (
     AssignmentExportCsvView,
     SubmissionDetailView,
@@ -26,6 +31,11 @@ from .api.submissions import (
 )
 
 urlpatterns = [
+    path(
+        "questions/<int:question_id>/rubric-criteria",
+        RubricCriterionCreateView.as_view(),
+        name="rubric-criterion-create",
+    ),
     path(
         "submissions/<int:submission_id>/removed-questions/<int:question_id>",
         RemovedQuestionNoticeView.as_view(),
@@ -47,7 +57,7 @@ urlpatterns = [
         name="reference-answer-generate",
     ),
     path(
-        "reference-answers/<int:reference_answer_id>",
+        "questions/<int:question_id>/reference-answer",
         ReferenceAnswerDetailView.as_view(),
         name="reference-answer-detail",
     ),

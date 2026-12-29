@@ -6,12 +6,11 @@ import { useParams } from 'react-router-dom'
 import { getAssignment } from '../api/assignments'
 import { getApiErrorMessage } from '../api/errors'
 import {
-  createReferenceAnswer,
+  saveReferenceAnswer,
   generateReferenceAnswers,
   listReferenceAnswers,
-  updateReferenceAnswer,
   type ReferenceAnswerItem,
-} from '../api/grading'
+} from '../api/referenceAnswers'
 import { useAIJobs } from '../hooks/useAIJobs'
 import type { AIJob } from '../api/jobs'
 import { AIButton } from '../components/AIButton'
@@ -130,17 +129,7 @@ export function AssignmentReferenceAnswersPage() {
 
   const saveMutation = useMutation({
     mutationFn: async (payload: { item: ReferenceAnswerItem; answer_text: string }) => {
-      if (payload.item.id) {
-        return updateReferenceAnswer(payload.item.id, {
-          answer_text: payload.answer_text,
-          source: 'teacher',
-        })
-      }
-
-      return createReferenceAnswer(assignmentId!, {
-        question_part_id: payload.item.question_part_id,
-        answer_text: payload.answer_text,
-      })
+      return saveReferenceAnswer(payload.item.question_part_id, payload.answer_text)
     },
     onSuccess: async () => {
       setErrorMessage(null)

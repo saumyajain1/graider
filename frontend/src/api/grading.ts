@@ -1,40 +1,8 @@
-import { ApiError, apiRequest, confirmationHeaders } from './client'
+import type { ReferenceAnswerItem } from './referenceAnswers'
+import type { RubricQuestion } from './rubrics'
+import { ApiError, apiRequest } from './client'
 import { aiAction } from './jobs'
 import { isSubmissionGrading } from './reviewData'
-
-export type ReferenceAnswerItem = {
-  id: number | null
-  question_part_id: number
-  part_key: string
-  source_label: string
-  display_label: string
-  question_text: string
-  max_marks: string | null
-  answer_text: string
-  version: number | null
-  source: 'ai' | 'teacher' | null
-}
-
-export type RubricCriterion = {
-  id: number
-  title: string
-  description: string
-  max_points: string
-  display_order: number
-  created_by_ai: boolean
-  created_at: string
-  updated_at: string
-}
-
-export type RubricQuestion = {
-  question_part_id: number
-  part_key: string
-  source_label: string
-  display_label: string
-  question_text: string
-  max_marks: string | null
-  criteria: RubricCriterion[]
-}
 
 export type StudentSubmission = {
   id: number
@@ -133,85 +101,6 @@ export type SubmissionGrading = {
   grading_results: GradingResult[]
   questions: RubricQuestion[]
   reference_answers: ReferenceAnswerItem[]
-}
-
-export function listReferenceAnswers(assignmentId: string) {
-  return apiRequest<ReferenceAnswerItem[]>(`/api/assignments/${assignmentId}/reference-answers`)
-}
-
-export function createReferenceAnswer(
-  assignmentId: string,
-  payload: { question_part_id: number; answer_text: string },
-) {
-  return apiRequest<ReferenceAnswerItem>(`/api/assignments/${assignmentId}/reference-answers`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function updateReferenceAnswer(
-  referenceAnswerId: number,
-  payload: { answer_text: string; source?: 'ai' | 'teacher' },
-) {
-  return apiRequest<ReferenceAnswerItem>(`/api/reference-answers/${referenceAnswerId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function generateReferenceAnswers(
-  assignmentId: string,
-  payload?: { question_part_id?: number; replace_existing?: boolean },
-) {
-  return aiAction(`/api/assignments/${assignmentId}/reference-answers/generate`, payload ?? {})
-}
-
-export function listRubric(assignmentId: string) {
-  return apiRequest<RubricQuestion[]>(`/api/assignments/${assignmentId}/rubric`)
-}
-
-export function createRubricCriterion(
-  assignmentId: string,
-  payload: {
-    question_part_id: number
-    title: string
-    description: string
-    max_points: string
-  },
-  version?: string,
-) {
-  return apiRequest<RubricCriterion>(`/api/assignments/${assignmentId}/rubric`, {
-    headers: confirmationHeaders(version),
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function updateRubricCriterion(
-  criterionId: number,
-  payload: Partial<Pick<RubricCriterion, 'title' | 'description' | 'max_points'>>,
-  version?: string,
-) {
-  return apiRequest<RubricCriterion>(`/api/rubric-criteria/${criterionId}`, {
-    headers: confirmationHeaders(version),
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function deleteRubricCriterion(criterionId: number, version?: string) {
-  return apiRequest<void>(`/api/rubric-criteria/${criterionId}`, {
-    headers: confirmationHeaders(version),
-    method: 'DELETE',
-  })
-}
-
-export function generateRubric(
-  assignmentId: string,
-  payload?: { question_part_id?: number; replace_existing?: boolean },
-  version?: string,
-) {
-  return aiAction(`/api/assignments/${assignmentId}/rubric/generate`, payload ?? {}, version)
 }
 
 export function listSubmissions(assignmentId: string) {

@@ -242,7 +242,7 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data["teacher_approved"])
         self.assertEqual(
-            self.client.patch(url, {**data, "max_marks": "3"}, format="json").status_code, 400
+            self.client.patch(url, {**data, "max_marks": "3"}, format="json").status_code, 409
         )
         question.refresh_from_db()
         self.assertEqual(question.max_marks, 4)
@@ -277,10 +277,10 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(str(clear.max_marks), "2.50")
         self.assertFalse(clear.approval_pending)
         self.assertEqual(assignment.workflow_status, "draft")
-        approve = reverse("question-approve", args=[question.pk])
+        approve = reverse("question-detail", args=[question.pk])
         url = reverse("question-detail", args=[question.pk])
-        stamp = {"updated_at": question.updated_at.isoformat()}
-        self.assertEqual(self.client.post(approve, stamp, format="json").status_code, 400)
+        stamp = {"approve_version": question.updated_at.isoformat()}
+        self.assertEqual(self.client.patch(approve, stamp, format="json").status_code, 400)
         response = self.client.patch(
             url,
             {
@@ -294,10 +294,10 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["teacher_approved"])
         self.assertTrue(response.data["uncertainty_reason"])
-        self.assertEqual(self.client.post(approve, stamp, format="json").status_code, 409)
+        self.assertEqual(self.client.patch(approve, stamp, format="json").status_code, 409)
         self.assertEqual(
-            self.client.post(
-                approve, {"updated_at": response.data["updated_at"]}, format="json"
+            self.client.patch(
+                approve, {"approve_version": response.data["updated_at"]}, format="json"
             ).status_code,
             200,
         )
@@ -307,15 +307,15 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
             )
         refs = reverse("reference-answer-generate", args=[assignment.id])
         self.assertEqual(self.client.post(refs, {}, format="json").status_code, 400)
-        context_url = reverse("question-approve", args=[context.pk])
+        context_url = reverse("question-detail", args=[context.pk])
         self.client.force_authenticate(self.other_user)
-        context_stamp = {"updated_at": context.updated_at.isoformat()}
+        context_stamp = {"approve_version": context.updated_at.isoformat()}
         self.assertEqual(
-            self.client.post(context_url, context_stamp, format="json").status_code, 404
+            self.client.patch(context_url, context_stamp, format="json").status_code, 404
         )
         self.client.force_authenticate(self.user)
         self.assertEqual(
-            self.client.post(context_url, context_stamp, format="json").status_code, 200
+            self.client.patch(context_url, context_stamp, format="json").status_code, 200
         )
         self.assertEqual(assignment.workflow_status, "questions_ready")
         self.ai_outputs["reference_answer"] = {"answer_text": "Sample"}
@@ -401,10 +401,10 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(
             self.client.get(reverse("reference-answer-list", args=[assignment.id])).status_code, 400
         )
-        stamp = {"updated_at": updated.data["updated_at"]}
+        stamp = {"approve_version": updated.data["updated_at"]}
         self.assertEqual(
-            self.client.post(
-                reverse("question-approve", args=[question.pk]), stamp, format="json"
+            self.client.patch(
+                reverse("question-detail", args=[question.pk]), stamp, format="json"
             ).status_code,
             200,
         )

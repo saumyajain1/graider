@@ -10,11 +10,11 @@ import {
   deleteRubricCriterion,
   generateRubric,
   listRubric,
-  listReferenceAnswers,
   updateRubricCriterion,
   type RubricCriterion,
   type RubricQuestion,
-} from '../api/grading'
+} from '../api/rubrics'
+import { listReferenceAnswers } from '../api/referenceAnswers'
 import type { AIJob } from '../api/jobs'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { AIButton } from '../components/AIButton'
@@ -303,7 +303,7 @@ export function AssignmentRubricPage() {
       title: string
       description: string
       max_points: string
-    }) => protect((version) => createRubricCriterion(assignmentId!, payload, version)),
+    }) => protect((version) => createRubricCriterion(payload, version)),
     onSuccess: async () => {
       setErrorMessage(null)
       await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'rubric'] })

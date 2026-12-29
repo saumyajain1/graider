@@ -1,6 +1,7 @@
 from common.math_text import validate_math
+from django.db import transaction
 from drf_spectacular.utils import extend_schema_view
-from rest_framework import serializers, status
+from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.ai_jobs.models import AIJob
@@ -32,7 +33,7 @@ class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReferenceAnswer
-        fields = ("id", "answer_text", "source")
+        fields = ("id", "answer_text")
         read_only_fields = ("id",)
 
 
@@ -47,21 +48,6 @@ class ReferenceAnswerItemSerializer(serializers.Serializer):
     answer_text = serializers.CharField()
     version = serializers.IntegerField(allow_null=True)
     source = serializers.CharField(allow_null=True)
-
-
-class ReferenceAnswerCreateSerializer(serializers.Serializer):
-    question_part_id = serializers.IntegerField()
-    answer_text = serializers.CharField(
-        trim_whitespace=False, validators=[validate_math, require_content]
-    )
-
-    def validate_question_part_id(self, value):
-        assignment = self.context["assignment"]
-        if not assignment.question_parts.filter(
-            id=value, part_type=QuestionPart.PartType.QUESTION
-        ).exists():
-            raise serializers.ValidationError("Choose a scored question from this assignment.")
-        return value
 
 
 def build_reference_answer_item(question_part: QuestionPart):
@@ -90,45 +76,17 @@ class ArtifactGenerationSerializer(TargetQuestionSerializer):
 
 @extend_schema_view(
     get=api_schema(response=ReferenceAnswerItemSerializer(many=True)),
-    post=api_schema(
-        request=ReferenceAnswerCreateSerializer, response=ReferenceAnswerItemSerializer, code=201
-    ),
 )
 class ReferenceAnswerListCreateView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         items = [
             build_reference_answer_item(question_part)
-            for question_part in question_queryset_for_assignment(assignment)
+            for question_part in question_queryset_for_assignment(assignment).select_related(
+                "reference_answer"
+            )
         ]
         return Response(ReferenceAnswerItemSerializer(items, many=True).data)
-
-    def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
-        serializer = ReferenceAnswerCreateSerializer(
-            data=request.data,
-            context={"assignment": assignment},
-        )
-        serializer.is_valid(raise_exception=True)
-        question_part = assignment.question_parts.get(
-            id=serializer.validated_data["question_part_id"]
-        )
-        answer_text = serializer.validated_data["answer_text"]
-        reference_answer, created = ReferenceAnswer.objects.get_or_create(
-            question_part=question_part,
-            defaults={
-                "answer_text": answer_text,
-                "source": ReferenceAnswer.Source.TEACHER,
-            },
-        )
-        if not created:
-            reference_answer.answer_text = answer_text
-            reference_answer.source = ReferenceAnswer.Source.TEACHER
-            reference_answer.version += 1
-            reference_answer.save()
-
-        item = build_reference_answer_item(question_part)
-        return Response(ReferenceAnswerItemSerializer(item).data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema_view(
@@ -151,20 +109,23 @@ class ReferenceAnswerGenerateView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    patch=api_schema(
-        request=ReferenceAnswerWriteSerializer, response=ReferenceAnswerItemSerializer
-    ),
+    put=api_schema(request=ReferenceAnswerWriteSerializer, response=ReferenceAnswerItemSerializer)
 )
 class ReferenceAnswerDetailView(TeacherScopedArtifactView):
-    def patch(self, request, reference_answer_id):
-        reference_answer = self.get_reference_answer(reference_answer_id)
-        serializer = ReferenceAnswerWriteSerializer(
-            reference_answer, data=request.data, partial=True
-        )
+    @transaction.atomic
+    def put(self, request, question_id):
+        question = self.locked_question(question_id)
+        serializer = ReferenceAnswerWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save(
-            source=request.data.get("source", ReferenceAnswer.Source.TEACHER),
-            version=reference_answer.version + 1,
+        text = serializer.validated_data["answer_text"]
+        source = ReferenceAnswer.Source.TEACHER
+        answer, created = ReferenceAnswer.objects.get_or_create(
+            question_part=question, defaults={"answer_text": text, "source": source}
         )
-        item = build_reference_answer_item(reference_answer.question_part)
-        return Response(ReferenceAnswerItemSerializer(item).data)
+        if not created and (answer.answer_text != text or answer.source != source):
+            answer.answer_text = text
+            answer.source = source
+            answer.version += 1
+            answer.save()
+        question.reference_answer = answer
+        return Response(ReferenceAnswerItemSerializer(build_reference_answer_item(question)).data)

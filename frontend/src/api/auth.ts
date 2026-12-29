@@ -53,7 +53,7 @@ export async function startGoogleAuth(process: 'login' | 'connect') {
 }
 
 export function updateProfile(full_name: string) {
-  return apiRequest<CurrentUser>('/api/auth/profile', {
+  return apiRequest<CurrentUser>('/api/auth/me', {
     method: 'PATCH',
     body: JSON.stringify({ full_name }),
   })

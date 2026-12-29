@@ -1,6 +1,7 @@
 from common.uploads import delete_upload_after_commit, private_file_response
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_view
@@ -20,7 +21,7 @@ from .models import Assignment, QuestionPart
 from .questions import normalize_question_order
 from .serializers import (
     AssignmentSerializer,
-    QuestionApprovalSerializer,
+    AssignmentSummarySerializer,
     QuestionGenerateSerializer,
     QuestionPartSerializer,
     QuestionReorderSerializer,
@@ -62,15 +63,37 @@ class UploadLimitsView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=AssignmentSerializer(many=True)),
+    get=api_schema(response=AssignmentSummarySerializer(many=True)),
     post=api_schema(request=AssignmentSerializer, response=AssignmentSerializer, code=201),
 )
 class AssignmentListCreateView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
-        assignments = Assignment.objects.filter(teacher=request.user)
-        serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
+        assignments = (
+            Assignment.objects.filter(teacher=request.user)
+            .defer("raw_assignment_text", "description", "ingestion_notes", "source_file")
+            .annotate(
+                student_count=Count("submissions"),
+                final_count=Count("submissions", filter=Q(submissions__grading_status="finalized")),
+                review_count=Count(
+                    "submissions",
+                    filter=Q(submissions__grading_status__in=["graded", "reviewed", "finalized"]),
+                ),
+            )
+            .prefetch_related(
+                Prefetch(
+                    "question_parts",
+                    queryset=QuestionPart.objects.select_related(
+                        "reference_answer"
+                    ).prefetch_related("rubric_criteria"),
+                    to_attr="setup_parts",
+                )
+            )
+        )
+        serializer = AssignmentSummarySerializer(
+            assignments, many=True, context={"request": request}
+        )
         return Response(serializer.data)
 
     def post(self, request):
@@ -153,8 +176,11 @@ class QuestionListCreateView(TeacherScopedView):
         serializer = QuestionPartSerializer(assignment.question_parts.all(), many=True)
         return Response(serializer.data)
 
+    @transaction.atomic
     def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+        )
         serializer = QuestionPartSerializer(
             data=request.data,
             context={"assignment": assignment},
@@ -201,6 +227,13 @@ class QuestionDetailView(TeacherScopedView):
         question = self.get_question(question_id, lock=True)
         serializer = QuestionPartSerializer(question, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if (
+            serializer.validated_data.get("approve_version", question.updated_at)
+            != question.updated_at
+        ):
+            return Response(
+                {"detail": "Reload and review the changed question before approving."}, status=409
+            )
         affected = saved_work.protect_question(request, question, serializer.validated_data)
         question = serializer.save()
         if affected is not None:
@@ -219,44 +252,22 @@ class QuestionDetailView(TeacherScopedView):
 
 
 @extend_schema_view(
-    post=api_schema(request=QuestionApprovalSerializer, response=QuestionPartSerializer)
-)
-class QuestionApprovalView(TeacherScopedView):
-    parser_classes = [JSONParser]
-
-    @transaction.atomic
-    def post(self, request, question_id):
-        question = self.get_question(question_id, lock=True)
-        serializer = QuestionApprovalSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        if question.updated_at != serializer.validated_data["updated_at"]:
-            return Response(
-                {"detail": "This item changed. Reload and review it before approving."}, status=409
-            )
-        if not question.uncertainty_reason:
-            return Response({"detail": "Only flagged items need approval."}, status=400)
-        if question.part_type == QuestionPart.PartType.QUESTION and not question.max_marks:
-            return Response(
-                {"detail": "Enter and save positive marks before approving."}, status=400
-            )
-        question.teacher_approved = True
-        question.save(update_fields=("teacher_approved", "updated_at"))
-        return Response(QuestionPartSerializer(question).data)
-
-
-@extend_schema_view(
     post=api_schema(request=QuestionReorderSerializer, response=QuestionPartSerializer(many=True)),
 )
 class QuestionReorderView(TeacherScopedView):
     parser_classes = [JSONParser]
 
+    @transaction.atomic
     def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+        )
         serializer = QuestionReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         question_ids = serializer.validated_data["question_ids"]
 
-        existing_ids = list(assignment.question_parts.values_list("id", flat=True))
+        questions_by_id = {q.pk: q for q in assignment.question_parts.select_for_update()}
+        existing_ids = questions_by_id.keys()
         if sorted(question_ids) != sorted(existing_ids):
             return Response(
                 {
@@ -264,8 +275,6 @@ class QuestionReorderView(TeacherScopedView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        questions_by_id = {question.id: question for question in assignment.question_parts.all()}
 
         with transaction.atomic():
             for index, question_id in enumerate(question_ids):

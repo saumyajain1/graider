@@ -165,6 +165,13 @@ export function AssignmentOverviewPage() {
               review saved work. Changing this source leaves saved questions in place.
             </p>
 
+            {assignment.readiness.issues.length > 0 && (
+              <ul className="mt-4 list-disc pl-5 text-sm text-amber-800">
+                {assignment.readiness.issues.map((i) => (
+                  <li key={i.code + '-' + i.question_id}>{i.message}</li>
+                ))}
+              </ul>
+            )}
             {assignment.ingestion_notes && !assignment.uses_pdf ? (
               <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 {assignment.ingestion_notes}

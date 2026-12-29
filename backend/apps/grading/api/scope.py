@@ -4,12 +4,11 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.views import APIView
 
-from apps.assignments.models import Assignment
+from apps.assignments.models import Assignment, QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 
 from ..models import (
     GradingResult,
-    ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
 )
@@ -41,18 +40,18 @@ class TeacherScopedArtifactView(APIView):
         self.require_reviewed_questions(submission.assignment)
         return submission
 
-    def get_reference_answer(self, reference_answer_id):
-        answer = get_object_or_404(
-            ReferenceAnswer.objects.select_related(
-                "question_part",
-                "question_part__assignment",
-                "question_part__assignment__teacher",
-            ),
-            id=reference_answer_id,
-            question_part__assignment__teacher=self.request.user,
+    def locked_question(self, question_id):
+        owner = self.request.user
+        question = get_object_or_404(
+            QuestionPart, pk=question_id, assignment__teacher=owner, part_type="question"
         )
-        self.require_reviewed_questions(answer.question_part.assignment)
-        return answer
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=question.assignment_id, teacher=owner
+        )
+        self.require_reviewed_questions(assignment)
+        return get_object_or_404(
+            assignment.question_parts.select_for_update(), pk=question_id, part_type="question"
+        )
 
     def get_rubric_criterion(self, criterion_id):
         criterion = get_object_or_404(

@@ -86,7 +86,7 @@ class GeneratedSchemaTests(SimpleTestCase):
             paths["/api/auth/logout"]["post"]["responses"]["204"],
             {"description": "No response body"},
         )
-        self.assertEqual(paths["/api/assignments/"]["get"]["security"], [{"cookieAuth": []}])
+        self.assertEqual(paths["/api/assignments"]["get"]["security"], [{"cookieAuth": []}])
 
     def test_docs_are_public_with_local_assets_and_csrf_cookie(self):
         response = self.client.get("/api/docs/", HTTP_HOST="localhost")
@@ -129,12 +129,12 @@ class SwaggerSessionTests(TestCase):
         self.assertNotEqual(token, rotated_token)
         payload = json.dumps({"title": "Docs assignment", "raw_assignment_text": "Q1"})
         self.assertEqual(
-            client.post("/api/assignments/", payload, content_type="application/json").status_code,
+            client.post("/api/assignments", payload, content_type="application/json").status_code,
             403,
         )
         self.assertEqual(
             client.post(
-                "/api/assignments/",
+                "/api/assignments",
                 payload,
                 content_type="application/json",
                 HTTP_X_CSRFTOKEN=token,
@@ -142,7 +142,7 @@ class SwaggerSessionTests(TestCase):
             403,
         )
         created = client.post(
-            "/api/assignments/",
+            "/api/assignments",
             payload,
             content_type="application/json",
             HTTP_X_CSRFTOKEN=rotated_token,

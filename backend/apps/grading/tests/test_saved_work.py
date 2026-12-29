@@ -122,9 +122,9 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         )
         self.assertEqual(self.client.post(endpoint, {}, format="json").status_code, 400)
         self.assertFalse(AIJob.objects.exists())
-        approved = self.client.post(
-            reverse("question-approve", args=[extra.pk]),
-            {"updated_at": extra.updated_at.isoformat()},
+        approved = self.client.patch(
+            reverse("question-detail", args=[extra.pk]),
+            {"approve_version": extra.updated_at.isoformat()},
             format="json",
         )
         self.assertEqual(approved.status_code, 200, approved.data)
@@ -377,9 +377,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
 
     def test_adding_first_criterion_and_reordering_are_safe(self):
         self.question.rubric_criteria.all().delete()
-        url = reverse("rubric-list", args=[self.assignment.id])
+        url = reverse("rubric-criterion-create", args=[self.question.pk])
         payload = {
-            "question_part_id": self.question.id,
             "title": "Test",
             "description": "Check",
             "max_points": 5,
@@ -577,9 +576,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
 
     def test_rubric_addition_and_late_edits_to_background_replacements(self):
         self.saved_grade()
-        url = reverse("rubric-list", args=[self.assignment.pk])
+        url = reverse("rubric-criterion-create", args=[self.question.pk])
         row = {
-            "question_part_id": self.question.id,
             "title": "Detail",
             "description": "Support",
             "max_points": "1",

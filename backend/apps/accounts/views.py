@@ -97,6 +97,24 @@ class LogoutView(APIView):
     ),
 )
 class MeView(APIView):
+    def get_permissions(self):
+        return (
+            [permissions.IsAuthenticated()]
+            if self.request.method == "PATCH"
+            else super().get_permissions()
+        )
+
+    def get_throttles(self):
+        return [] if self.request.method == "PATCH" else super().get_throttles()
+
+    @api_schema(request=ProfileUpdateSerializer, response=UserSerializer)
+    def patch(self, request):
+        serializer = ProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        request.user.full_name = serializer.validated_data["full_name"]
+        request.user.save(update_fields=["full_name"])
+        return Response(UserSerializer(request.user).data)
+
     permission_classes = [permissions.AllowAny]
     throttle_classes = [IPScopedRateThrottle]
     throttle_scope = "auth_me"
@@ -153,19 +171,6 @@ class GoogleStartView(APIView):
         provider = get_adapter(request._request).get_provider(request._request, "google")
         response = redirect_to_google(request._request, provider, process)
         return Response({"redirect_url": response.url})
-
-
-@method_decorator(csrf_protect, name="dispatch")
-@extend_schema_view(patch=api_schema(request=ProfileUpdateSerializer, response=UserSerializer))
-class ProfileUpdateView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def patch(self, request):
-        serializer = ProfileUpdateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        request.user.full_name = serializer.validated_data["full_name"]
-        request.user.save(update_fields=["full_name"])
-        return Response(UserSerializer(request.user).data)
 
 
 @method_decorator(csrf_protect, name="dispatch")

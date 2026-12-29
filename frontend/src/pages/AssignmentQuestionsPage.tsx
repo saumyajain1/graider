@@ -8,12 +8,12 @@ import {
   createQuestion,
   deleteQuestion,
   generateQuestions,
-  getAssignment,
   listQuestions,
   reorderQuestions,
   updateQuestion,
   type QuestionPart,
-} from '../api/assignments'
+} from '../api/questions'
+import { getAssignment } from '../api/assignments'
 import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { getApiErrorMessage } from '../api/errors'
 import { useAIJobs } from '../hooks/useAIJobs'

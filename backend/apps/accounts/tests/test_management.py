@@ -97,7 +97,7 @@ class AccountManagementTests(TestCase):
         other = Client()
         other.force_login(self.user)
         response = self.client.patch(
-            reverse("profile-update"),
+            reverse("me"),
             {"full_name": "Updated Teacher"},
             content_type="application/json",
         )
@@ -170,7 +170,7 @@ class AccountManagementTests(TestCase):
         self.assertEqual(self.post("account-disconnect", {}).status_code, 403)
         self.assertEqual(
             self.client.patch(
-                reverse("profile-update"), {"full_name": "X"}, content_type="application/json"
+                reverse("me"), {"full_name": "X"}, content_type="application/json"
             ).status_code,
             403,
         )

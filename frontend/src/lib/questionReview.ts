@@ -1,4 +1,4 @@
-import type { QuestionPart } from '../api/assignments'
+import type { QuestionPart } from '../api/questions'
 
 type ReviewItem = Pick<
   QuestionPart,

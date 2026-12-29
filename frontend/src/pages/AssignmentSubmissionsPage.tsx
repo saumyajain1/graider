@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { getAssignment, listQuestions } from '../api/assignments'
+import { getAssignment } from '../api/assignments'
+import { listQuestions } from '../api/questions'
 import { getApiErrorMessage } from '../api/errors'
 import {
   createSubmission,
@@ -12,10 +13,10 @@ import {
   importSubmissionsCsv,
   listSubmissionImports,
   listSubmissions,
-  listReferenceAnswers,
-  listRubric,
   type SubmissionSummary,
 } from '../api/grading'
+import { listReferenceAnswers } from '../api/referenceAnswers'
+import { listRubric } from '../api/rubrics'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { useConfirmation } from '../hooks/useConfirmation'
 import { DocumentUpload } from '../components/DocumentUpload'

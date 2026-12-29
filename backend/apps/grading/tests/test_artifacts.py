@@ -93,8 +93,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             self.client.get(reverse("reference-answer-list", args=[other_assignment.id])),
             self.client.get(reverse("submission-list", args=[other_assignment.id])),
             self.client.get(reverse("submission-detail", args=[other_submission.id])),
-            self.client.patch(
-                reverse("reference-answer-detail", args=[other_answer.id]),
+            self.client.put(
+                reverse("reference-answer-detail", args=[other_question.id]),
                 {"answer_text": "Changed"},
                 format="json",
             ),
@@ -167,17 +167,16 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(AIJob.objects.get().state, "succeeded")
 
     def test_manual_reference_answer_create_and_patch(self):
-        create_response = self.client.post(
-            reverse("reference-answer-list", args=[self.assignment.id]),
-            {"question_part_id": self.question.id, "answer_text": "Manual answer text."},
+        create_response = self.client.put(
+            reverse("reference-answer-detail", args=[self.question.id]),
+            {"answer_text": "Manual answer text."},
             format="json",
         )
 
-        self.assertEqual(create_response.status_code, 201)
-        answer_id = create_response.data["id"]
+        self.assertEqual(create_response.status_code, 200)
 
-        patch_response = self.client.patch(
-            reverse("reference-answer-detail", args=[answer_id]),
+        patch_response = self.client.put(
+            reverse("reference-answer-detail", args=[self.question.id]),
             {"answer_text": "Edited manual answer."},
             format="json",
         )
@@ -207,9 +206,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
 
     def test_manual_rubric_create_patch_and_delete(self):
         create_response = self.client.post(
-            reverse("rubric-list", args=[self.assignment.id]),
+            reverse("rubric-criterion-create", args=[self.question.pk]),
             {
-                "question_part_id": self.question.id,
                 "title": "Accuracy",
                 "description": "Matches the scientific definition.",
                 "max_points": "5",

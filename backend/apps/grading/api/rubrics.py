@@ -95,7 +95,6 @@ class RubricQuestionSerializer(serializers.Serializer):
 
 
 class RubricCriterionCreateSerializer(serializers.Serializer):
-    question_part_id = serializers.IntegerField()
     title = serializers.CharField(max_length=255, default="", allow_blank=True)
     description = serializers.CharField(
         trim_whitespace=False, validators=[validate_math, require_content]
@@ -103,7 +102,7 @@ class RubricCriterionCreateSerializer(serializers.Serializer):
     max_points = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"))
 
     def validate(self, attrs):
-        question = self.context["assignment"].question_parts.get(id=attrs["question_part_id"])
+        question = self.context["question"]
         if question.max_marks is None or question.max_marks <= 0:
             raise serializers.ValidationError(
                 {"max_points": "Set positive question total marks first."}
@@ -113,14 +112,6 @@ class RubricCriterionCreateSerializer(serializers.Serializer):
                 {"max_points": "Criterion points cannot exceed the question total marks."}
             )
         return attrs
-
-    def validate_question_part_id(self, value):
-        assignment = self.context["assignment"]
-        if not assignment.question_parts.filter(
-            id=value, part_type=QuestionPart.PartType.QUESTION
-        ).exists():
-            raise serializers.ValidationError("Choose a scored question from this assignment.")
-        return value
 
 
 def build_rubric_question_item(question_part: QuestionPart):
@@ -147,6 +138,20 @@ def normalize_rubric_order(question_part):
 
 @extend_schema_view(
     get=api_schema(response=RubricQuestionSerializer(many=True)),
+)
+class RubricListCreateView(TeacherScopedArtifactView):
+    def get(self, request, assignment_id):
+        assignment = self.get_assignment(assignment_id)
+        items = [
+            build_rubric_question_item(question_part)
+            for question_part in question_queryset_for_assignment(assignment).prefetch_related(
+                "rubric_criteria"
+            )
+        ]
+        return Response(RubricQuestionSerializer(items, many=True).data)
+
+
+@extend_schema_view(
     post=api_schema(
         request=RubricCriterionCreateSerializer,
         protects_work=True,
@@ -154,27 +159,14 @@ def normalize_rubric_order(question_part):
         code=201,
     ),
 )
-class RubricListCreateView(TeacherScopedArtifactView):
-    def get(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
-        items = [
-            build_rubric_question_item(question_part)
-            for question_part in question_queryset_for_assignment(assignment)
-        ]
-        return Response(RubricQuestionSerializer(items, many=True).data)
-
+class RubricCriterionCreateView(TeacherScopedArtifactView):
     @transaction.atomic
-    def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
-        saved_work.lock_assignment(assignment.pk)
+    def post(self, request, question_id):
+        question_part = self.locked_question(question_id)
         serializer = RubricCriterionCreateSerializer(
-            data=request.data,
-            context={"assignment": assignment},
+            data=request.data, context={"question": question_part}
         )
         serializer.is_valid(raise_exception=True)
-        question_part = assignment.question_parts.select_for_update().get(
-            id=serializer.validated_data["question_part_id"]
-        )
         saved_work.protect_rubric(request, question_part, serializer.validated_data)
         criterion = RubricCriterion.objects.create(
             question_part=question_part,

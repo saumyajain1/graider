@@ -187,9 +187,8 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
         self.ai_provider.assert_not_called()
 
     def test_manual_criteria_reject_nonpositive_points_and_context_targets(self):
-        url = reverse("rubric-list", args=[self.assignment.id])
+        url = reverse("rubric-criterion-create", args=[self.question.pk])
         payload = {
-            "question_part_id": self.question.id,
             "title": "Accuracy",
             "description": "Description",
             "max_points": "0",
@@ -206,15 +205,16 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
         context = QuestionPart.objects.create(
             assignment=self.assignment, part_key="Context", text="Setup", part_type="context"
         )
-        payload.update(question_part_id=context.id, max_points="1")
-        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        payload.update(max_points="1")
+        url = reverse("rubric-criterion-create", args=[context.id])
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 404)
         self.assertEqual(
-            self.client.post(
-                reverse("reference-answer-list", args=[self.assignment.id]),
-                {"question_part_id": context.id, "answer_text": "Answer"},
+            self.client.put(
+                reverse("reference-answer-detail", args=[context.id]),
+                {"answer_text": "Answer"},
                 format="json",
             ).status_code,
-            400,
+            404,
         )
 
     def test_csv_export_preserves_zero_total(self):

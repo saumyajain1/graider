@@ -9,15 +9,84 @@ from common.uploads import (
 )
 from django.conf import settings
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Assignment, QuestionPart
 from .questions import build_part_key
-from .readiness import has_pending_approvals
+from .readiness import assignment_readiness
 from .services import extract_assignment_source, is_supported_text_upload
 
 
-class AssignmentSerializer(serializers.ModelSerializer):
+class ReadinessIssueSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    question_id = serializers.IntegerField(allow_null=True)
+    display_label = serializers.CharField(allow_blank=True)
+    message = serializers.CharField()
+
+
+class ReadinessSerializer(serializers.Serializer):
+    questions_ready = serializers.BooleanField()
+    reference_answers_ready = serializers.BooleanField()
+    rubric_ready = serializers.BooleanField()
+    can_grade = serializers.BooleanField()
+    issues = ReadinessIssueSerializer(many=True)
+
+
+class AssignmentSummarySerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+    question_count = serializers.SerializerMethodField()
+    approval_pending = serializers.SerializerMethodField()
+    submission_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Assignment
+        fields = (
+            "id",
+            "title",
+            "course_name",
+            "created_at",
+            "updated_at",
+            "status",
+            "question_count",
+            "approval_pending",
+            "submission_count",
+        )
+
+    def setup(self, obj):
+        if getattr(self, "_current", None) is not obj:
+            self._current = obj
+            self.parts = getattr(obj, "setup_parts", None)
+            if self.parts is None:
+                self.parts = list(
+                    obj.question_parts.select_related("reference_answer").prefetch_related(
+                        "rubric_criteria"
+                    )
+                )
+            self.ready = assignment_readiness(obj, self.parts)
+        return self.ready
+
+    def get_status(self, obj) -> str:
+        return obj.status_for(self.setup(obj))
+
+    def get_question_count(self, obj) -> int:
+        self.setup(obj)
+        return sum(p.part_type == "question" for p in self.parts)
+
+    def get_approval_pending(self, obj) -> bool:
+        return any(i.code == "approval_required" for i in self.setup(obj).issues)
+
+    def get_submission_count(self, obj) -> int:
+        return obj.student_count if hasattr(obj, "student_count") else obj.submissions.count()
+
+
+class AssignmentSerializer(AssignmentSummarySerializer):
+    readiness = serializers.SerializerMethodField()
+
+    @extend_schema_field(ReadinessSerializer)
+    def get_readiness(self, obj):
+        return ReadinessSerializer(self.setup(obj)).data
+
     source_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     source_text_mode = serializers.ChoiceField(
         choices=["file", "text"], write_only=True, required=False
@@ -25,10 +94,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
     source_file_url = serializers.SerializerMethodField()
     source_filename = serializers.SerializerMethodField()
     uses_pdf = serializers.SerializerMethodField()
-    status = serializers.SerializerMethodField()
-    question_count = serializers.SerializerMethodField()
-    approval_pending = serializers.SerializerMethodField()
-    submission_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Assignment
@@ -44,6 +109,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "source_filename",
             "uses_pdf",
             "ingestion_notes",
+            "readiness",
             "status",
             "question_count",
             "approval_pending",
@@ -57,6 +123,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "source_filename",
             "uses_pdf",
             "ingestion_notes",
+            "readiness",
             "status",
             "question_count",
             "approval_pending",
@@ -192,19 +259,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
             else None
         )
 
-    def get_status(self, obj) -> str:
-        return obj.workflow_status
-
-    def get_approval_pending(self, obj) -> bool:
-        return has_pending_approvals(obj)
-
-    def get_question_count(self, obj) -> int:
-        return obj.question_parts.filter(part_type=QuestionPart.PartType.QUESTION).count()
-
-    def get_submission_count(self, obj) -> int:
-        submissions = getattr(obj, "submissions", None)
-        return submissions.count() if submissions is not None else 0
-
 
 class QuestionPartSerializer(serializers.ModelSerializer):
     approve_version = serializers.DateTimeField(write_only=True, required=False)
@@ -274,21 +328,18 @@ class QuestionPartSerializer(serializers.ModelSerializer):
             )
         if part_type == QuestionPart.PartType.CONTEXT:
             attrs["max_marks"] = None
+        if "approve_version" in attrs:
+            if not self.instance or not self.instance.uncertainty_reason:
+                raise serializers.ValidationError("Only flagged items need approval.")
+            if part_type == "question" and not marks:
+                raise serializers.ValidationError("Enter positive marks before approving.")
+            text = attrs.get("text", self.instance.text)
+            self.validate_text(text)
+            validate_math(text)
         return attrs
 
     def update(self, instance, validated_data):
-        version = validated_data.pop("approve_version", None)
-        if version is not None:
-            if version != instance.updated_at:
-                raise serializers.ValidationError(
-                    "Reload and review the changed question before approving."
-                )
-            if not instance.uncertainty_reason:
-                raise serializers.ValidationError("Only flagged items need approval.")
-            if validated_data.get(
-                "part_type", instance.part_type
-            ) == "question" and not validated_data.get("max_marks", instance.max_marks):
-                raise serializers.ValidationError("Enter positive marks before approving.")
+        if validated_data.pop("approve_version", None) is not None:
             instance.teacher_approved = True
         elif instance.uncertainty_reason and any(
             getattr(instance, field) != value for field, value in validated_data.items()
@@ -312,10 +363,6 @@ class QuestionPartSerializer(serializers.ModelSerializer):
 
     def get_display_label(self, obj) -> str:
         return obj.display_label
-
-
-class QuestionApprovalSerializer(serializers.Serializer):
-    updated_at = serializers.DateTimeField()
 
 
 class QuestionGenerateSerializer(serializers.Serializer):

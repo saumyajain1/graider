@@ -18,10 +18,10 @@ import {
   getSubmissionGrading,
   saveQuestionReview,
   type CriterionReview,
-  type RubricQuestion,
   type GradingResult,
   type SubmissionAnswerPart,
 } from '../api/grading'
+import { type RubricQuestion } from '../api/rubrics'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack } from '../components/WorkflowNavigation'
 import { useDraft, useDraftSaves } from '../hooks/useDraftSaves'
