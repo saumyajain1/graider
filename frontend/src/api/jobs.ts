@@ -80,11 +80,26 @@ export function setAIActionOwner(owner: number) {
   actionOwner = owner
 }
 
-export async function aiAction(path: string, payload: unknown, version?: string) {
-  const intent = `graider-ai-request:${actionOwner}:${path}:${JSON.stringify(payload)}`
+export async function aiAction(
+  path: string,
+  payload: {
+    question_part_id?: number
+    answer_updated_at?: string
+    regrade?: boolean
+    replace_existing?: boolean
+    use_pdf?: boolean
+  },
+  version?: string,
+) {
+  // Persist only command identifiers and versions. Never store student work or confirmation tokens.
+  const { question_part_id, answer_updated_at, regrade, replace_existing, use_pdf } = payload
+  const identity = { question_part_id, answer_updated_at, regrade, replace_existing, use_pdf }
+  const intent = `graider-ai-request:${actionOwner}:${path}:${JSON.stringify(identity)}`
   let key = pendingKeys.get(intent)
   try {
-    key ??= sessionStorage.getItem(intent) ?? undefined
+    const legacy = 'graider-ai-request:' + actionOwner + ':' + path + ':' + JSON.stringify(payload)
+    key ??= sessionStorage.getItem(intent) ?? sessionStorage.getItem(legacy) ?? undefined
+    if (legacy !== intent) sessionStorage.removeItem(legacy)
   } catch {
     /* Storage may be disabled. */
   }
@@ -120,7 +135,11 @@ export async function aiAction(path: string, payload: unknown, version?: string)
     return result
   } catch (error) {
     // Preserve the action key when the server may have accepted a lost response.
-    if (error instanceof ApiError && error.status >= 400 && error.status < 500) clear()
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (error.status === 409 && (error.data as { version?: string } | null)?.version)
+        error.cancelIntent = clear
+      else clear()
+    }
     throw error
   }
 }

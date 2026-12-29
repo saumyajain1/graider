@@ -451,7 +451,11 @@ def main():
                 until = time.monotonic() + 180
                 while time.monotonic() < until:
                     accepted = time.monotonic()
-                    response = request("POST", f"/api/assignments/{assignment.id}/grade-all", {})
+                    response = request(
+                        "POST",
+                        f"/api/assignments/{assignment.id}/submissions/grade",
+                        {"regrade": False},
+                    )
                     if response.status_code == 202:
                         break
                     assert response.status_code == 503, response.text

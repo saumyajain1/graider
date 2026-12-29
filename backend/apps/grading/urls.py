@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .api.commands import AssignmentGradeAllView, SubmissionGradeView
+from .api.commands import ClassGradeView, SubmissionGradeView
 from .api.reference_answers import (
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
@@ -105,9 +105,9 @@ urlpatterns = [
         name="submission-grade",
     ),
     path(
-        "assignments/<int:assignment_id>/grade-all",
-        AssignmentGradeAllView.as_view(),
-        name="assignment-grade-all",
+        "assignments/<int:assignment_id>/submissions/grade",
+        ClassGradeView.as_view(),
+        name="class-grade",
     ),
     path(
         "submissions/<int:submission_id>/grades/<int:question_id>",

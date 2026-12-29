@@ -12,11 +12,11 @@ import {
   listSubmissions,
   type SubmissionSummary,
 } from '../api/submissions'
-import { gradeAllSubmissions, gradePreview, gradeSubmission } from '../api/grading'
+import { gradeAllSubmissions, gradeSubmission } from '../api/grading'
 import { useAIJobs } from '../hooks/useAIJobs'
-import { useConfirmation } from '../hooks/useConfirmation'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { DocumentUpload } from '../components/DocumentUpload'
-import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
+
 import { AIJobNotice } from '../components/AIJobNotice'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
@@ -39,7 +39,7 @@ export function AssignmentSubmissionsPage() {
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
   const jobs = useAIJobs()
-  const confirmation = useConfirmation()
+  const { protect, dialog } = useSavedWorkConfirmation()
   const batchJob = jobs.find('grade_batch', assignmentId)
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [manualForm, setManualForm] = useState({
@@ -121,7 +121,8 @@ export function AssignmentSubmissionsPage() {
   })
 
   const gradeMutation = useMutation({
-    mutationFn: ({ id, version }: { id: number; version?: string }) => gradeSubmission(id, version),
+    mutationFn: ({ id, regrade = false }: { id: number; regrade?: boolean }) =>
+      protect((version) => gradeSubmission(id, regrade, version)),
     onSuccess: (receipt) => {
       jobs.track(receipt)
       setErrorMessage(null)
@@ -136,7 +137,8 @@ export function AssignmentSubmissionsPage() {
   })
 
   const gradeAllMutation = useMutation({
-    mutationFn: (version?: string) => gradeAllSubmissions(assignmentId!, version),
+    mutationFn: (regrade: boolean) =>
+      protect((version) => gradeAllSubmissions(assignmentId!, regrade, version)),
     onSuccess: (result) => {
       jobs.track(result)
       setErrorMessage(null)
@@ -202,28 +204,6 @@ export function AssignmentSubmissionsPage() {
     }
   }, [submissions])
 
-  const confirmRegrade = async (student?: SubmissionSummary) => {
-    try {
-      const preview = await gradePreview(
-        student
-          ? `/api/submissions/${student.id}/grade`
-          : `/api/assignments/${assignmentId}/grade-all`,
-      )
-      const scope = student
-        ? student.student_name
-        : 'the class, excluding students whose grades are finalized'
-      const confirmed = await confirmation.ask(
-        `Regrade ${scope}? This will replace marks and feedback for ${preview.grade_count} saved ${preview.grade_count === 1 ? 'answer' : 'answers'}. Teacher edits will be replaced on ${preview.teacher_count} of them. Each student's grades change only after grading succeeds.`,
-      )
-      if (confirmed) {
-        if (student) gradeMutation.mutate({ id: student.id, version: preview.version })
-        else gradeAllMutation.mutate(preview.version)
-      }
-    } catch (error) {
-      setErrorMessage(getApiErrorMessage(error))
-    }
-  }
-
   if (assignmentQuery.isPending || submissionsQuery.isPending) {
     return <div className="text-sm text-slate-600">Loading submissions...</div>
   }
@@ -247,12 +227,7 @@ export function AssignmentSubmissionsPage() {
 
   return (
     <WorkflowDraftProvider value={drafts}>
-      <ReplacementConfirmation
-        confirmation={confirmation}
-        titleText="Confirm regrading"
-        confirmLabel="Regrade"
-        cancelLabel="Keep current grades"
-      />
+      {dialog}
       <div className="min-w-0 space-y-5">
         <header className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm md:p-7">
           <div className="flex flex-wrap items-start justify-between gap-5">
@@ -287,7 +262,7 @@ export function AssignmentSubmissionsPage() {
                   gradeMutation.isPending ||
                   jobs.hasOperation('grade_submission', assignmentId)
                 }
-                onClick={() => gradeAllMutation.mutate(undefined)}
+                onClick={() => gradeAllMutation.mutate(false)}
                 className="h-8 shrink-0 rounded-lg px-3 py-0"
               >
                 {gradeAllMutation.isPending ? 'Grading…' : 'Grade'}
@@ -305,7 +280,7 @@ export function AssignmentSubmissionsPage() {
                     jobs.hasOperation('grade_submission', assignmentId)
                   }
                   aria-label="Regrade class"
-                  onClick={() => void confirmRegrade()}
+                  onClick={() => gradeAllMutation.mutate(true)}
                 >
                   Regrade
                 </button>
@@ -635,7 +610,7 @@ export function AssignmentSubmissionsPage() {
                         submission.has_grades ||
                         ['graded', 'reviewed'].includes(submission.grading_status)
                       ) {
-                        void confirmRegrade(submission)
+                        gradeMutation.mutate({ id: submission.id, regrade: true })
                       } else {
                         gradeMutation.mutate({ id: submission.id })
                       }

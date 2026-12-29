@@ -130,3 +130,27 @@ test('an unexpected AI response preserves the key for checking admission on retr
   await aiAction('/invalid-receipt', {})
   assert.equal(keys[0], keys[1])
 })
+
+test('impact confirmation reuses the key after lost delivery and cancellation clears it', async () => {
+  setAIActionOwner(44)
+  const keys = []
+  const body = { regrade: true }
+  globalThis.fetch = async (_, options) => {
+    keys.push(options.headers.get('Idempotency-Key'))
+    assert.deepEqual(JSON.parse(options.body), body)
+    if (keys.length === 2) {
+      assert.equal(options.headers.get('X-Confirm-Impact'), 'v1')
+      throw new TypeError('Lost receipt')
+    }
+    if (keys.length === 3) return response(receipt, 202)
+    return response({ code: 'confirmation_required', action: 'regrade', version: 'v1' }, 409)
+  }
+  const send = (version) => aiAction('/action', body, version)
+  await assert.rejects(send())
+  await assert.rejects(send('v1'))
+  await send()
+  assert.equal(new Set(keys).size, 1)
+  await send().catch((error) => error.cancelIntent())
+  await assert.rejects(send())
+  assert.notEqual(keys[3], keys[4])
+})

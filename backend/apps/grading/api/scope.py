@@ -21,22 +21,24 @@ class TeacherScopedArtifactView(APIView):
         if has_pending_approvals(assignment):
             raise ValidationError(REVIEW_REQUIRED)
 
-    def get_assignment(self, assignment_id):
+    def get_assignment(self, assignment_id, *, require_review=True):
         assignment = get_object_or_404(
             Assignment.objects.select_related("teacher"),
             id=assignment_id,
             teacher=self.request.user,
         )
-        self.require_reviewed_questions(assignment)
+        if require_review:
+            self.require_reviewed_questions(assignment)
         return assignment
 
-    def get_submission(self, submission_id):
+    def get_submission(self, submission_id, *, require_review=True):
         submission = get_object_or_404(
             StudentSubmission.objects.select_related("assignment", "assignment__teacher"),
             id=submission_id,
             assignment__teacher=self.request.user,
         )
-        self.require_reviewed_questions(submission.assignment)
+        if require_review:
+            self.require_reviewed_questions(submission.assignment)
         return submission
 
     def locked_question(self, question_id):

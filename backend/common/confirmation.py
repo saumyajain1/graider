@@ -14,6 +14,7 @@ def check_impact(received, version, action):
                 if version
                 else "Saved work changed. Reload before trying again.",
                 "action": action,
+                "code": "confirmation_required" if version else "conflict",
                 "version": version,
             }
         )

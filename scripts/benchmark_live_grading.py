@@ -173,7 +173,9 @@ def main():
                 ]
             )
         response, admission = api(
-            f"/api/assignments/{assignment.pk}/grade-all", {}, secrets.token_hex(16)
+            f"/api/assignments/{assignment.pk}/submissions/grade",
+            {"regrade": False},
+            secrets.token_hex(16),
         )
         assert response.status_code == 202, "The deployed API must admit a background job."
         parent = AIJob.objects.get(pk=response.json()["id"])

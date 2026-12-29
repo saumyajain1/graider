@@ -194,7 +194,7 @@ class RubricCriterionCreateView(TeacherScopedArtifactView):
 )
 class RubricGenerateView(TeacherScopedArtifactView):
     def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
+        assignment = self.get_assignment(assignment_id, require_review=False)
         serializer = ArtifactGenerationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return background_response(

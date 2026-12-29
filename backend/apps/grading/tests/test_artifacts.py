@@ -311,7 +311,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
     def test_grade_submission_job_with_mocked_llm(self):
         submission = self.prepare_grading()
         response = self.client.post(
-            reverse("submission-grade", args=[submission.id]), {}, format="json"
+            reverse("submission-grade", args=[submission.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 202)
         self.ai_provider.assert_not_called()
@@ -330,7 +330,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             "provider request id and private details"
         )
         response = self.client.post(
-            reverse("submission-grade", args=[submission.id]), {}, format="json"
+            reverse("submission-grade", args=[submission.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 202)
         self.drain_jobs()
@@ -349,7 +349,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             assignment=self.assignment, student_name="Bob", raw_response_text="Answer two"
         )
         response = self.client.post(
-            reverse("assignment-grade-all", args=[self.assignment.id]), {}, format="json"
+            reverse("class-grade", args=[self.assignment.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 202)
         self.assertEqual(len(response.data["children"]), 2)
@@ -367,7 +367,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             assignment=self.assignment, student_name="Bob", raw_response_text="Answer"
         )
         response = self.client.post(
-            reverse("assignment-grade-all", args=[self.assignment.id]), {}, format="json"
+            reverse("class-grade", args=[self.assignment.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("The limit is 1.", str(response.data))
@@ -381,7 +381,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             assignment=self.assignment, part_key="Q2", text="Second question", max_marks=1
         )
         response = self.client.post(
-            reverse("assignment-grade-all", args=[self.assignment.id]), {}, format="json"
+            reverse("class-grade", args=[self.assignment.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 400)
         self.assertFalse(AIJob.objects.exists())
@@ -393,7 +393,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.prepare_grading()
         self.ai_outputs["answer_mapping"] = LLMSpendLimitError("Sensitive provider details")
         response = self.client.post(
-            reverse("assignment-grade-all", args=[self.assignment.id]), {}, format="json"
+            reverse("class-grade", args=[self.assignment.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 202)
         self.drain_jobs()
@@ -404,22 +404,28 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
     def test_repeat_grading_replays_action_key_without_duplicate_ai_work(self):
         submission = self.prepare_grading()
         route = reverse("submission-grade", args=[submission.id])
-        first = self.client.post(route, {}, format="json", HTTP_IDEMPOTENCY_KEY="repeat")
+        first = self.client.post(
+            route, {"regrade": False}, format="json", HTTP_IDEMPOTENCY_KEY="repeat"
+        )
         self.assertEqual(first.status_code, 202)
         self.drain_jobs()
-        repeated = self.client.post(route, {}, format="json", HTTP_IDEMPOTENCY_KEY="repeat")
+        repeated = self.client.post(
+            route, {"regrade": False}, format="json", HTTP_IDEMPOTENCY_KEY="repeat"
+        )
         self.assertEqual(repeated.status_code, 202)
         self.assertEqual(first.data["id"], repeated.data["id"])
         self.drain_jobs()
         self.assertEqual(self.ai_provider.call_count, 2)
-        self.assertEqual(self.client.post(route, {}, format="json").status_code, 409)
+        self.assertEqual(
+            self.client.post(route, {"regrade": False}, format="json").status_code, 409
+        )
 
     def test_in_progress_grading_rejects_second_request(self):
         submission = self.prepare_grading()
         submission.grading_status = "grading"
         submission.save()
         response = self.client.post(
-            reverse("submission-grade", args=[submission.id]), {}, format="json"
+            reverse("submission-grade", args=[submission.id]), {"regrade": False}, format="json"
         )
         self.assertEqual(response.status_code, 409)
         self.ai_provider.assert_not_called()
@@ -428,7 +434,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         submission = self.prepare_grading()
         self.assertEqual(
             self.client.post(
-                reverse("submission-grade", args=[submission.id]), {}, format="json"
+                reverse("submission-grade", args=[submission.id]), {"regrade": False}, format="json"
             ).status_code,
             202,
         )

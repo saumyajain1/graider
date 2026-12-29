@@ -356,8 +356,8 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.submission.refresh_from_db()
         self.assertEqual(self.submission.grading_status, "pending")
-        path = reverse("assignment-grade-all", args=[self.assignment.pk])
-        self.assertEqual(self.client.post(path, {}, format="json").status_code, 400)
+        path = reverse("class-grade", args=[self.assignment.pk])
+        self.assertEqual(self.client.post(path, {"regrade": False}, format="json").status_code, 400)
         self.assertFalse(AIJob.objects.exists())
         self.assertTrue(self.client.get(self.review_url).data["submission"]["has_grades"])
 
@@ -372,18 +372,23 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
 
     def test_preview_counts_questions_and_rejects_newer_edits(self):
         submission_url = reverse("submission-grade", args=[self.submission.pk])
-        roster_url = reverse("assignment-grade-all", args=[self.assignment.pk])
-        self.assertEqual(self.client.get(roster_url).data["teacher_count"], 0)
+        roster_url = reverse("class-grade", args=[self.assignment.pk])
+        self.assertEqual(
+            self.client.post(roster_url, {"regrade": True}, format="json").data["teacher_count"], 0
+        )
         response = self.client.patch(self.url, self.review_payload(("0", "0")), format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data["teacher_edited"])
+        SubmissionAnswerPart.objects.create(
+            submission=self.submission, question_part=self.question, answer_text="Saved"
+        )
         for path in (submission_url, roster_url):
-            preview = self.client.get(path).data
+            preview = self.client.post(path, {"regrade": True}, format="json").data
             self.assertEqual(preview["teacher_count"], 1)
             self.assertEqual(preview["grade_count"], 1)
             self.client.patch(self.url, self.review_payload(), format="json")
             queued = self.client.post(
-                path, {"regrade": True, "grade_version": preview["version"]}, format="json"
+                path, {"regrade": True}, format="json", HTTP_X_CONFIRM_IMPACT=preview["version"]
             )
             self.assertEqual(queued.status_code, 409, queued.data)
         self.assertFalse(AIJob.objects.exists())
@@ -477,7 +482,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             submission=self.submission, question_part=self.question, answer_text="Saved work"
         )
         endpoint = reverse("submission-grade", args=[self.submission.pk])
-        options = {"regrade": True, "grade_version": self.client.get(endpoint).data["version"]}
+        options = {"regrade": True}
         for mode in ("missing", "duplicate", "foreign", "over-max", "too-precise"):
             output = self.grade()
             if mode == "missing":
@@ -492,7 +497,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                 output.criteria[0].score = 1.001
             grade.return_value = output
             with self.mapping():
-                response = self.client.post(endpoint, options, format="json")
+                response = self.confirm_replacement(endpoint, options)
             self.assertEqual(response.status_code, 202, response.data)
             self.drain_jobs()
             self.assertEqual(AIJob.objects.get(id=response.data["id"]).state, "failed")
@@ -641,15 +646,12 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             "regrade": True,
             "question_part_id": self.question.pk,
             "answer_updated_at": mapped["updated_at"],
-            "grade_version": self.client.get(endpoint, {"question_part_id": self.question.pk}).data[
-                "version"
-            ],
         }
         self.assertEqual(self.client.post(endpoint, options, format="json").status_code, 400)
         options["answer_updated_at"] = response.data["updated_at"]
         self.ai_provider.reset_mock()
         grade.return_value = self.grade((2, 3))
-        queued = self.client.post(endpoint, options, format="json")
+        queued = self.confirm_replacement(endpoint, options)
         self.assertEqual(queued.status_code, 202, queued.data)
         job = AIJob.objects.get(pk=queued.data["id"])
         self.assertEqual(

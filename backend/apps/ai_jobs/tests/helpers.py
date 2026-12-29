@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from common.confirmation import ConfirmationRequired
 from django.db import connection
 
 from ..job_management import enqueue_job
@@ -51,13 +52,17 @@ class JobExecutionMixin:
         self.fail("Test worker did not drain its runnable jobs.")
 
     def run_submission_job(self, submission, *, regrade=False):
-        job, _ = enqueue_job(
+        params = dict(
             owner=submission.assignment.teacher,
             assignment_id=submission.assignment_id,
             submission_id=submission.id,
             operation="grade_submission",
             options={"regrade": regrade},
         )
+        try:
+            job, _ = enqueue_job(**params)
+        except ConfirmationRequired as warning:
+            job, _ = enqueue_job(**params, confirmation_version=warning.detail["version"])
         self.drain_jobs()
         job.refresh_from_db()
         return job

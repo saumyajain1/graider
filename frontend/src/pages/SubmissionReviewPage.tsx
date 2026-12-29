@@ -1,3 +1,4 @@
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -13,8 +14,7 @@ import {
   reopenSubmission,
   finalizeSubmission,
   saveCorrection,
-  gradePreview,
-  regradeAnswer,
+  gradeSubmission,
   getSubmissionGrading,
   saveQuestionReview,
   type CriterionReview,
@@ -47,14 +47,12 @@ function MappedAnswerEditor({
   submissionId,
   locked,
   canRegrade,
-  questionLabel,
   refresh,
 }: {
   answer: SubmissionAnswerPart
   submissionId: number
   locked: boolean
   canRegrade: boolean
-  questionLabel: string
   refresh: () => Promise<void>
 }) {
   const jobs = useAIJobs()
@@ -75,8 +73,9 @@ function MappedAnswerEditor({
       setCorrection(null)
     },
   })
+  const { protect, dialog } = useSavedWorkConfirmation()
   const grade = useMutation({
-    mutationFn: (version: string) => regradeAnswer(submissionId, answer, version),
+    mutationFn: () => protect((version) => gradeSubmission(submissionId, true, version, answer)),
     onSuccess: (job) => {
       jobs.track(job)
     },
@@ -91,6 +90,7 @@ function MappedAnswerEditor({
     locked || save.isPending || grade.isPending || Boolean(jobs.forSubmission(submissionId))
   return (
     <div className="mt-3 space-y-3 text-sm text-slate-700">
+      {dialog}
       <MathField
         aria-label="Student answer"
         rows={4}
@@ -140,21 +140,7 @@ function MappedAnswerEditor({
             type="button"
             disabled={busy || drafts.hasChanges}
             className="rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 font-semibold text-fuchsia-900 disabled:opacity-50"
-            onClick={async () => {
-              try {
-                const preview = await gradePreview(
-                  `/api/submissions/${submissionId}/grade?question_part_id=${answer.question_part_id}`,
-                )
-                if (
-                  window.confirm(
-                    `Replace the marks and feedback for ${questionLabel}, including teacher edits? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.`,
-                  )
-                )
-                  grade.mutate(preview.version)
-              } catch (error) {
-                window.alert(getApiErrorMessage(error))
-              }
-            }}
+            onClick={() => grade.mutate()}
           >
             Regrade
           </button>
@@ -376,7 +362,6 @@ function ReviewEditor({
               answer={answerPart}
               submissionId={submissionId}
               locked={isBusy || finalized}
-              questionLabel={question.display_label}
               canRegrade={Boolean(gradingResult) && validSetup}
               refresh={refresh}
             />

@@ -1,6 +1,7 @@
 export class ApiError extends Error {
   status: number
   data: unknown
+  cancelIntent?: () => void
 
   constructor(message: string, status: number, data: unknown) {
     super(message)

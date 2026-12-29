@@ -62,11 +62,11 @@ class GeneratedSchemaTests(SimpleTestCase):
 
     def test_envelopes_binary_downloads_and_empty_requests_match_api(self):
         paths = self.schema["paths"]
-        operation = paths["/api/assignments/{assignment_id}/grade-all"]["post"]
+        operation = paths["/api/assignments/{assignment_id}/submissions/grade"]["post"]
         request = operation["requestBody"]["content"]["application/json"]["schema"]
         request_component = self.schema["components"]["schemas"][request["$ref"].rsplit("/", 1)[-1]]
         self.assertIn("regrade", request_component["properties"])
-        self.assertFalse(operation["requestBody"].get("required", False))
+        self.assertTrue(operation["requestBody"].get("required", False))
         self.assertEqual(
             set(operation["responses"]),
             {"202", "400", "403", "404", "409", "429", "503"},

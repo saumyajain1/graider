@@ -65,31 +65,20 @@ export function saveCorrection(
   )
 }
 
-export function gradePreview(path: string) {
-  return apiRequest<{ teacher_count: number; grade_count: number; version: string }>(path)
+export function gradeSubmission(
+  submissionId: number,
+  regrade: boolean,
+  version?: string,
+  answer?: SubmissionAnswerPart,
+) {
+  return aiAction(
+    '/api/submissions/' + submissionId + '/grade',
+    { regrade, question_part_id: answer?.question_part_id, answer_updated_at: answer?.updated_at },
+    version,
+  )
 }
-
-export function regradeAnswer(submissionId: number, answer: SubmissionAnswerPart, version: string) {
-  return aiAction(`/api/submissions/${submissionId}/grade`, {
-    regrade: true,
-    grade_version: version,
-    question_part_id: answer.question_part_id,
-    answer_updated_at: answer.updated_at,
-  })
-}
-
-export function gradeSubmission(submissionId: number, version?: string) {
-  return aiAction(`/api/submissions/${submissionId}/grade`, {
-    regrade: Boolean(version),
-    grade_version: version,
-  })
-}
-
-export function gradeAllSubmissions(assignmentId: string, version?: string) {
-  return aiAction(`/api/assignments/${assignmentId}/grade-all`, {
-    regrade: Boolean(version),
-    grade_version: version,
-  })
+export function gradeAllSubmissions(assignmentId: string, regrade: boolean, version?: string) {
+  return aiAction('/api/assignments/' + assignmentId + '/submissions/grade', { regrade }, version)
 }
 
 export async function getSubmissionGrading(submissionId: number) {

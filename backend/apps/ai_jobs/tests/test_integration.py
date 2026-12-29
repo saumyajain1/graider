@@ -41,8 +41,12 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
                 {"replace_existing": True, "question_part_id": self.question.id},
                 "rubric",
             ),
-            (f"/api/submissions/{self.submission.id}/grade", {}, "grade_submission"),
-            (f"{assignment}/grade-all", {}, "grade_batch"),
+            (
+                f"/api/submissions/{self.submission.id}/grade",
+                {"regrade": False},
+                "grade_submission",
+            ),
+            (f"{assignment}/submissions/grade", {"regrade": False}, "grade_batch"),
         ]
         with patch("ai.providers.OpenAI") as provider:
             for path, payload, operation in actions:
@@ -73,9 +77,15 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
     def test_known_worker_unavailability_never_admits_work_and_ownership_still_applies(self):
         path = f"/api/submissions/{self.submission.id}/grade"
         with patch("apps.ai_jobs.views.notify_worker", return_value=False):
-            self.assertEqual(self.client.post(path, {}, format="json").status_code, 503)
+            self.assertEqual(
+                self.client.post(path, {"regrade": False}, format="json").status_code,
+                503,
+            )
             self.client.force_authenticate(self.other)
-            self.assertEqual(self.client.post(path, {}, format="json").status_code, 404)
+            self.assertEqual(
+                self.client.post(path, {"regrade": False}, format="json").status_code,
+                404,
+            )
         self.assertFalse(AIJob.objects.exists())
 
     @override_settings(GRAIDER_AI_JOBS_ENABLED=False)
@@ -86,15 +96,22 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             f"{assignment}/reference-answers/generate",
             f"{assignment}/rubric/generate",
             f"/api/submissions/{self.submission.id}/grade",
-            f"{assignment}/grade-all",
+            f"{assignment}/submissions/grade",
         ]
         with patch("ai.providers.OpenAI") as provider:
             for path in paths:
-                response = self.client.post(path, {}, format="json")
+                response = self.client.post(
+                    path, {"regrade": False} if path.endswith("/grade") else {}, format="json"
+                )
                 self.assertEqual(response.status_code, 503, response.data)
                 self.assertIn("maintenance", str(response.data))
                 self.client.force_authenticate(self.other)
-                self.assertEqual(self.client.post(path, {}, format="json").status_code, 404)
+                self.assertEqual(
+                    self.client.post(
+                        path, {"regrade": False} if path.endswith("/grade") else {}, format="json"
+                    ).status_code,
+                    404,
+                )
                 self.client.force_authenticate(self.owner)
             provider.assert_not_called()
         self.assertFalse(AIJob.objects.exists())
@@ -113,8 +130,18 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
 
     def test_action_key_replays_receipt_but_changed_intent_conflicts(self):
         path = f"/api/submissions/{self.submission.id}/grade"
-        first = self.client.post(path, {}, format="json", HTTP_IDEMPOTENCY_KEY="lost-response")
-        repeat = self.client.post(path, {}, format="json", HTTP_IDEMPOTENCY_KEY="lost-response")
+        first = self.client.post(
+            path,
+            {"regrade": False},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="lost-response",
+        )
+        repeat = self.client.post(
+            path,
+            {"regrade": False},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="lost-response",
+        )
         changed = self.client.post(
             path, {"regrade": True}, format="json", HTTP_IDEMPOTENCY_KEY="lost-response"
         )
@@ -128,11 +155,14 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.submission.total_score = 4
         self.submission.save()
         path = f"/api/submissions/{self.submission.id}/grade"
-        self.assertEqual(self.client.post(path, {}, format="json").status_code, 409)
-        version = self.client.get(path).data["version"]
+        self.assertEqual(
+            self.client.post(path, {"regrade": False}, format="json").status_code,
+            409,
+        )
+        version = self.client.post(path, {"regrade": True}, format="json").data["version"]
         self.assertEqual(
             self.client.post(
-                path, {"regrade": True, "grade_version": version}, format="json"
+                path, {"regrade": True}, format="json", HTTP_X_CONFIRM_IMPACT=version
             ).status_code,
             202,
         )
@@ -148,7 +178,9 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             self.make_question(f"Q{index}")
             self.make_submission(f"Student {index}")
         response = self.client.post(
-            f"/api/assignments/{self.assignment.id}/grade-all", {}, format="json"
+            f"/api/assignments/{self.assignment.id}/submissions/grade",
+            {"regrade": False},
+            format="json",
         )
         self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(len(response.data["children"]), 10)
@@ -158,7 +190,9 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.make_submission("One too many")
         self.assertEqual(
             self.client.post(
-                f"/api/assignments/{self.assignment.id}/grade-all", {}, format="json"
+                f"/api/assignments/{self.assignment.id}/submissions/grade",
+                {"regrade": False},
+                format="json",
             ).status_code,
             400,
         )
@@ -209,17 +243,25 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.owner)
         path = f"/api/submissions/{self.submission.id}/grade"
-        self.assertEqual(client.post(path, {}, format="json").status_code, 403)
+        self.assertEqual(
+            client.post(path, {"regrade": False}, format="json").status_code,
+            403,
+        )
         client.get("/api/auth/me")
         response = client.post(
-            path, {}, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value
+            path,
+            {"regrade": False},
+            format="json",
+            HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
         )
         self.assertEqual(response.status_code, 202)
 
     def test_first_student_is_visible_through_api_before_batch_finishes(self):
         second = self.make_submission("Student Two")
         response = self.client.post(
-            f"/api/assignments/{self.assignment.id}/grade-all", {}, format="json"
+            f"/api/assignments/{self.assignment.id}/submissions/grade",
+            {"regrade": False},
+            format="json",
         )
         self.assertEqual(response.status_code, 202)
 
@@ -283,3 +325,53 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.assertNotEqual(
             self.client.get(f"/api/ai/jobs/{response.data['id']}/").data["state"], "succeeded"
         )
+
+
+class ImpactTests(JobFixtures, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        self.worker = self.enterContext(
+            patch("apps.ai_jobs.views.notify_worker", return_value=True)
+        )
+        self.url = f"/api/assignments/{self.assignment.pk}/submissions/grade"
+
+    def test_confirm_requires_same_inputs_and_replays_after_maintenance(self):
+        def send(version=""):
+            return self.client.post(
+                self.url,
+                {"regrade": True},
+                format="json",
+                HTTP_X_CONFIRM_IMPACT=version,
+                HTTP_IDEMPOTENCY_KEY="one",
+            )
+
+        first = send()
+        self.assertEqual(first.status_code, 409)
+        self.assertEqual(first.data["student_count"], 1)
+        self.assertEqual(first.data["grade_count"], 0)
+        self.question.text = "Changed"
+        self.question.save()
+        second = send(first.data["version"])
+        self.assertEqual(second.status_code, 409)
+        self.assertNotEqual(first.data["version"], second.data["version"])
+        self.assertFalse(AIJob.objects.exists())
+        self.assertFalse(LLMUsage.objects.exists())
+        accepted = send(second.data["version"])
+        self.assertEqual(accepted.status_code, 202)
+        self.worker.return_value = False
+        self.question.uncertainty_reason = "Unclear"
+        self.question.save()
+        self.assertEqual(send().data["id"], accepted.data["id"])
+        self.assertEqual(AIJob.objects.count(), 2)
+
+    def test_removed_or_ambiguous_fields_never_expand_scope(self):
+        for data in (
+            {},
+            {"regrade": False, "grade_version": "old"},
+            {"regrade": True, "question_part_id": 1},
+            {"regrade": "false"},
+        ):
+            self.assertEqual(self.client.post(self.url, data, format="json").status_code, 400)
+        self.assertFalse(AIJob.objects.exists())

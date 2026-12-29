@@ -2,7 +2,7 @@
 
 from typing import TypedDict
 
-from common.confirmation import check_impact
+from common.confirmation import ConfirmationRequired, check_impact
 from common.fingerprints import fingerprint
 from django.conf import settings
 from django.db import transaction
@@ -119,22 +119,50 @@ def create_job(
     return job
 
 
-def regrade_preview(submissions, question_id=None):
-    ids = sorted(submission.pk for submission in submissions)
-    results = GradingResult.objects.filter(submission_id__in=ids)
+def confirm_regrade(intent, recipes, received, question_id):
+    """Assignment and students are locked. Bind approval to inputs and grade versions."""
+    students = [student for student, _, _ in recipes]
+    grades = GradingResult.objects.filter(submission__in=students)
     if question_id:
-        results = results.filter(question_part_id=question_id)
-    versions = [
-        (pk, timestamp.isoformat(), edited)
-        for pk, timestamp, edited in results.order_by("pk").values_list(
-            "pk", "updated_at", "teacher_edited"
-        )
-    ]
-    return {
-        "teacher_count": sum(edited for _, _, edited in versions),
-        "grade_count": len(versions),
-        "version": fingerprint([ids, question_id, versions]),
+        grades = grades.filter(question_part_id=question_id)
+    edits = list(grades.order_by("pk").values_list("teacher_edited", flat=True))
+    version = fingerprint(
+        [
+            intent,
+            edits,
+            [
+                (student.pk, student.updated_at.isoformat(), snapshot)
+                for student, snapshot, _ in recipes
+            ],
+        ]
+    )
+    if received == version:
+        return
+    label = students[0].student_name if len(students) == 1 else "Class"
+    if question_id:
+        part = next(p for p in recipes[0][1]["parts"] if p["id"] == question_id)
+        label += " · " + (part["source_label"] or part["part_key"])
+    warning = ConfirmationRequired()
+    warning.detail = {
+        "code": "confirmation_required",
+        "action": "regrade",
+        "detail": "Review the scope before replacing saved grades.",
+        "version": version,
+        "student_count": len(students),
+        "grade_count": len(edits),
+        "teacher_count": sum(edits),
+        "target_label": label,
     }
+    raise warning
+
+
+def replay(owner, key, intent):
+    if key:
+        job = AIJob.objects.filter(owner=owner, request_key=key).first()
+        if job and job.request_fingerprint != intent:
+            raise JobConflict("This idempotency key was used for a different request.")
+        return job
+    return None
 
 
 def enqueue_job(
@@ -146,6 +174,7 @@ def enqueue_job(
     options: JobOptions | None = None,
     request_key=None,
     confirmation_version="",
+    check_worker=None,
 ):
     """Return (job, created). An entire batch is admitted or nothing is written.
 
@@ -154,7 +183,6 @@ def enqueue_job(
     if operation not in AIJob.Operation.values:
         raise ValidationError("Unknown AI operation.")
     options = dict(options or {})
-    confirmed_version = options.pop("grade_version", None)
     allowed = (
         {"question_part_id", "replace_existing"}
         if operation in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC)
@@ -209,20 +237,21 @@ def enqueue_job(
             "assignment_id": assignment_id,
             "submission_id": submission_id,
             "options": options,
-            **({"grade_version": confirmed_version} if confirmed_version else {}),
         }
     )
+    # Check before the wake socket, and again under the coordinator for a concurrent retry.
+    if previous := replay(owner, request_key, intent):
+        return previous, False
+    if check_worker:
+        check_worker()
     with transaction.atomic():
         lock_coordinator()
-
+        if previous := replay(owner, request_key, intent):
+            return previous, False
         transaction.on_commit(notify_worker)
-        if request_key:
-            previous = AIJob.objects.filter(owner=owner, request_key=request_key).first()
-            if previous:
-                if previous.request_fingerprint != intent:
-                    raise JobConflict("This idempotency key was used for a different request.")
-                return previous, False
-        assignment = Assignment.objects.filter(pk=assignment_id, teacher=owner).first()
+        assignment = (
+            Assignment.objects.select_for_update().filter(pk=assignment_id, teacher=owner).first()
+        )
         if assignment is None:
             raise NotFound()
         submissions = []
@@ -272,11 +301,11 @@ def enqueue_job(
                     raise JobConflict("Choose explicit regrading to replace existing grades.")
                 if submission.finalized_at is not None or submission.grading_status == "finalized":
                     raise JobConflict("Reopen this finalized submission before regrading.")
-            preview = regrade_preview(submissions, options.get("question_part_id"))
-            if preview["grade_count"] and not options["regrade"]:
+            if (
+                not options["regrade"]
+                and GradingResult.objects.filter(submission__in=submissions).exists()
+            ):
                 raise JobConflict("Choose explicit regrading to replace saved grades.")
-            if confirmed_version is not None and confirmed_version != preview["version"]:
-                raise JobConflict("Grades changed. Review the updated count and confirm again.")
         configuration = None
         recipes = []
         for submission in submissions or [None]:
@@ -290,6 +319,8 @@ def enqueue_job(
             recipes.append((submission, recipe, targets))
         check_capacity(owner, len(recipes))
         validate_targets([key for _, _, keys in recipes for key in keys])
+        if options.get("regrade"):
+            confirm_regrade(intent, recipes, confirmation_version, options.get("question_part_id"))
         if operation == AIJob.Operation.BATCH:
             batch_snapshot = capture_inputs(
                 assignment, operation, options, configuration=configuration

@@ -125,7 +125,9 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         RubricCriterion.objects.create(
             question_part=extra, title="Units", description="Uses grams.", max_points=1
         )
-        self.assertEqual(self.client.post(endpoint, {}, format="json").status_code, 400)
+        self.assertEqual(
+            self.client.post(endpoint, {"regrade": False}, format="json").status_code, 400
+        )
         self.assertFalse(AIJob.objects.exists())
         approved = self.client.patch(
             reverse("question-detail", args=[extra.pk]),
@@ -155,7 +157,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
             )
         )
         self.ai_outputs["submission_grading"] = LLMGenerationError("Synthetic interruption")
-        admitted = self.client.post(endpoint, {}, format="json")
+        admitted = self.client.post(endpoint, {"regrade": False}, format="json")
         self.assertEqual(admitted.status_code, 202, admitted.data)
         self.drain_jobs()
         job = AIJob.objects.get(pk=admitted.data["id"])
@@ -266,11 +268,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
             "regrade": True,
             "question_part_id": self.question.pk,
             "answer_updated_at": answer.updated_at.isoformat(),
-            "grade_version": self.client.get(url, {"question_part_id": self.question.pk}).data[
-                "version"
-            ],
         }
-        response = self.client.post(url, payload, format="json")
+        response = self.confirm_replacement(url, payload)
         self.assertEqual(response.status_code, 202, response.data)
         self.drain_jobs()
         self.submission.refresh_from_db()

@@ -1,9 +1,11 @@
+import { regradeImpact } from '../api/impact'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
 import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
 import { useConfirmation } from './useConfirmation'
 
 const actions = {
+  regrade: ['Confirm regrading', 'Regrade', ''],
   delete: [
     'Delete this question?',
     'Delete question',
@@ -61,10 +63,17 @@ export function useSavedWorkConfirmation() {
           !Object.prototype.hasOwnProperty.call(actions, change.action)
         )
           throw error
+        const description =
+          change.action === 'regrade' ? regradeImpact(change) : actions[change.action][2]
+        if (!description) {
+          error.cancelIntent?.()
+          throw error
+        }
         setAction(change.action)
         const updated = version ? 'Saved work changed since you confirmed. ' : ''
         const warning = unsaved ? ' This will also discard unsaved edits.' : ''
-        if (!(await confirmation.ask(updated + actions[change.action][2] + warning))) {
+        if (!(await confirmation.ask(updated + description + warning))) {
+          error.cancelIntent?.()
           throw new ApiError('Change cancelled.', 409, { detail: 'Change cancelled.' })
         }
         version = change.version

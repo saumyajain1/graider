@@ -215,7 +215,7 @@ def main():
                         until = time.monotonic() + 30
                         while time.monotonic() < until:
                             started = time.monotonic()
-                            response = post(path, action_key=key)
+                            response = post(path, {"regrade": False}, action_key=key)
                             if response.status_code == 202:
                                 assert time.monotonic() - started < 5
                                 return response.json()
@@ -270,7 +270,7 @@ def main():
                     assert not GradingResult.objects.exists()
                     single_elapsed, _ = finish(single_job)
                     bulk_assignment = bulk
-                    batch_path = f"/api/assignments/{bulk.pk}/grade-all"
+                    batch_path = f"/api/assignments/{bulk.pk}/submissions/grade"
                     batch_job = admit(batch_path, "batch-smoke")
                     assert len(batch_job["children"]) == 5
                     bulk_elapsed, first_student = finish(batch_job, bulk=True)
@@ -286,7 +286,7 @@ def main():
                     assert repeated["id"] == batch_job["id"]
                     assert repeated["state"] == "succeeded"
                     assert (
-                        post(batch_path).status_code == 400
+                        post(batch_path, {"regrade": False}).status_code == 400
                     )  # Nothing eligible; regrading is explicit.
                     assert LLMUsage.objects.count() == used
                     assert client.get("/health/", timeout=2).status_code == 200

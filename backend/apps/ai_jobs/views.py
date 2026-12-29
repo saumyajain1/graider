@@ -18,15 +18,17 @@ from .serializers import (
 )
 
 
-def background_response(request, operation, assignment, *, options, submission=None):
+def require_worker():
     if not settings.GRAIDER_AI_JOBS_ENABLED:
         raise WorkerUnavailable("AI processing is paused for maintenance. Please try again later.")
     if not notify_worker():
         raise WorkerUnavailable()
-    if options.get("regrade"):
-        options = {"grade_version": "", **options}
+
+
+def background_response(request, operation, assignment, *, options, submission=None):
     job, _ = enqueue_job(
         owner=request.user,
+        check_worker=require_worker,
         operation=operation,
         assignment_id=assignment.id,
         submission_id=submission.id if submission else None,
