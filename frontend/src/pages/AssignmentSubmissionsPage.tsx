@@ -3,20 +3,16 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import { getAssignment } from '../api/assignments'
-import { listQuestions } from '../api/questions'
 import { getApiErrorMessage } from '../api/errors'
 import {
+  exportUrl,
   createSubmission,
-  gradeAllSubmissions,
-  gradePreview,
-  gradeSubmission,
   importSubmissionsCsv,
   listSubmissionImports,
   listSubmissions,
   type SubmissionSummary,
-} from '../api/grading'
-import { listReferenceAnswers } from '../api/referenceAnswers'
-import { listRubric } from '../api/rubrics'
+} from '../api/submissions'
+import { gradeAllSubmissions, gradePreview, gradeSubmission } from '../api/grading'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { useConfirmation } from '../hooks/useConfirmation'
 import { DocumentUpload } from '../components/DocumentUpload'
@@ -27,7 +23,6 @@ import { QueryError } from '../components/QueryError'
 import { WorkflowBack } from '../components/WorkflowNavigation'
 import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraftSaves'
 import { SubmissionTable } from '../components/SubmissionTable'
-import { marksInCents } from '../lib/marks'
 
 function getGradeActionLabel(status: SubmissionSummary['grading_status']) {
   if (status === 'grading') {
@@ -71,52 +66,8 @@ export function AssignmentSubmissionsPage() {
     enabled: Boolean(assignmentId),
   })
 
-  const questionsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'questions'],
-    queryFn: () => listQuestions(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const answersQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'reference-answers'],
-    queryFn: () => listReferenceAnswers(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const rubricQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'rubric'],
-    queryFn: () => listRubric(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const setupPending = questionsQuery.isPending || answersQuery.isPending || rubricQuery.isPending
-  const setupError = questionsQuery.isError || answersQuery.isError || rubricQuery.isError
-  const questions = (questionsQuery.data ?? []).filter(
-    (question) => question.part_type === 'question',
-  )
-  const setupIssues = questions.length
-    ? questions.flatMap((question) => {
-        const issues: string[] = []
-        if (marksInCents(question.max_marks) === null)
-          issues.push(`${question.display_label}: set positive total marks.`)
-        if (
-          !answersQuery.data
-            ?.find((answer) => answer.question_part_id === question.id)
-            ?.answer_text.trim()
-        )
-          issues.push(`${question.display_label}: add a reference answer.`)
-        const criteria =
-          rubricQuery.data?.find((group) => group.question_part_id === question.id)?.criteria ?? []
-        if (
-          !criteria.length ||
-          criteria.some((criterion) => marksInCents(criterion.max_points) === null) ||
-          criteria.reduce(
-            (sum, criterion) => sum + (marksInCents(criterion.max_points) ?? 0),
-            0,
-          ) !== marksInCents(question.max_marks)
-        )
-          issues.push(`${question.display_label}: rubric points must add up to its total marks.`)
-        return issues
-      })
-    : ['Add at least one scored question.']
-  const gradingReady = !setupPending && !setupError && setupIssues.length === 0
+  const setupIssues = assignmentQuery.data?.readiness.issues ?? []
+  const gradingReady = assignmentQuery.data?.readiness.can_grade ?? false
 
   const importsQuery = useQuery({
     queryKey: ['assignments', assignmentId, 'imports'],
@@ -157,11 +108,9 @@ export function AssignmentSubmissionsPage() {
 
   const importMutation = useMutation({
     mutationFn: (file: File) => importSubmissionsCsv(assignmentId!, file),
-    onSuccess: async (submissions) => {
+    onSuccess: async ({ row_count }) => {
       setErrorMessage(null)
-      setStatusMessage(
-        `${submissions.length} submission${submissions.length === 1 ? '' : 's'} imported.`,
-      )
+      setStatusMessage(`${row_count} submission${row_count === 1 ? '' : 's'} imported.`)
       setCsvFile(null)
       await refreshAssignmentData()
     },
@@ -365,7 +314,7 @@ export function AssignmentSubmissionsPage() {
               <a
                 className="workflow-button h-8 rounded-lg px-3 py-0"
                 title="Export CSV"
-                href={`/api/assignments/${assignment.id}/export.csv`}
+                href={exportUrl(assignment.id)}
               >
                 Export
               </a>
@@ -409,50 +358,27 @@ export function AssignmentSubmissionsPage() {
             className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
             aria-live="polite"
           >
-            <h2 className="font-semibold">
-              {setupPending
-                ? 'Checking grading setup…'
-                : setupError
-                  ? 'Could not check grading setup'
-                  : 'Complete grading setup'}
-            </h2>
-            {!setupPending && !setupError ? (
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {setupIssues.map((issue) => (
-                  <li key={issue}>{issue}</li>
-                ))}
-              </ul>
-            ) : null}
-            {setupError ? (
-              <button
-                type="button"
-                className="mt-3 underline"
-                onClick={() => {
-                  void questionsQuery.refetch()
-                  void answersQuery.refetch()
-                  void rubricQuery.refetch()
-                }}
-              >
-                Retry setup check
-              </button>
-            ) : null}
-            {!setupPending ? (
-              <p className="mt-3">
-                Review{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/questions`}>
-                  questions
-                </Link>
-                ,{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/reference-answers`}>
-                  reference answers
-                </Link>
-                , and{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/rubric`}>
-                  rubrics
-                </Link>{' '}
-                before grading. You can add submissions now.
-              </p>
-            ) : null}
+            <h2 className="font-semibold">Complete grading setup</h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {setupIssues.map((issue) => (
+                <li key={issue.code + '-' + issue.question_id}>{issue.message}</li>
+              ))}
+            </ul>
+            <p className="mt-3">
+              Review{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/questions`}>
+                questions
+              </Link>
+              ,{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/reference-answers`}>
+                reference answers
+              </Link>
+              , and{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/rubric`}>
+                rubrics
+              </Link>{' '}
+              before grading. You can add submissions now.
+            </p>
           </section>
         ) : null}
 

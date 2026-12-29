@@ -99,7 +99,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
                 format="json",
             ),
             self.client.patch(
-                reverse("grading-result-detail", args=[other_result.id]),
+                reverse("submission-question-grade", args=[other_submission.id, other_question.id]),
                 {"score": "4"},
                 format="json",
             ),
@@ -239,7 +239,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         upload = SimpleUploadedFile("submissions.csv", csv_bytes, content_type="text/csv")
 
         response = self.client.post(
-            reverse("submission-import-csv", args=[self.assignment.id]),
+            reverse("submission-import-list", args=[self.assignment.id]),
             {"file": upload},
             format="multipart",
         )
@@ -433,7 +433,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
             202,
         )
         self.drain_jobs()
-        response = self.client.get(reverse("submission-grading", args=[submission.id]))
+        response = self.client.get(reverse("submission-detail", args=[submission.id]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["submission"]["student_name"], "Alice")
         self.assertEqual(len(response.data["answer_parts"]), 1)
@@ -454,8 +454,9 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         )
 
         response = self.client.patch(
-            reverse("grading-result-detail", args=[result.id]),
+            reverse("submission-question-grade", args=[submission.id, self.question.id]),
             {
+                "grade_updated_at": result.updated_at,
                 "score": "4.50",
                 "feedback": "Teacher-adjusted feedback.",
                 "needs_review": False,

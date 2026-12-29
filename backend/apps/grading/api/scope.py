@@ -8,7 +8,6 @@ from apps.assignments.models import Assignment, QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 
 from ..models import (
-    GradingResult,
     RubricCriterion,
     StudentSubmission,
 )
@@ -65,17 +64,3 @@ class TeacherScopedArtifactView(APIView):
         )
         self.require_reviewed_questions(criterion.question_part.assignment)
         return criterion
-
-    def get_grading_result(self, grading_result_id):
-        result = get_object_or_404(
-            GradingResult.objects.select_related(
-                "submission",
-                "submission__assignment",
-                "submission__assignment__teacher",
-                "question_part",
-            ),
-            id=grading_result_id,
-            submission__assignment__teacher=self.request.user,
-        )
-        self.require_reviewed_questions(result.submission.assignment)
-        return result

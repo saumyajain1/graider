@@ -7,11 +7,11 @@ from .api.reference_answers import (
     ReferenceAnswerListCreateView,
 )
 from .api.review import (
-    GradingResultDetailView,
+    GradeView,
     MappedAnswerEditView,
     RemovedQuestionNoticeView,
+    SubmissionDetailView,
     SubmissionFinalizeView,
-    SubmissionGradingView,
     SubmissionReopenView,
 )
 from .api.rubrics import (
@@ -22,8 +22,6 @@ from .api.rubrics import (
 )
 from .api.submissions import (
     AssignmentExportCsvView,
-    SubmissionDetailView,
-    SubmissionImportCsvView,
     SubmissionImportFileView,
     SubmissionImportListView,
     SubmissionListCreateView,
@@ -82,17 +80,12 @@ urlpatterns = [
         name="submission-list",
     ),
     path(
-        "assignments/<int:assignment_id>/submissions/import-csv",
-        SubmissionImportCsvView.as_view(),
-        name="submission-import-csv",
-    ),
-    path(
-        "assignments/<int:assignment_id>/imports",
+        "assignments/<int:assignment_id>/submission-imports",
         SubmissionImportListView.as_view(),
         name="submission-import-list",
     ),
     path(
-        "assignments/<int:assignment_id>/imports/<int:import_id>/file",
+        "submission-imports/<int:import_id>/file",
         SubmissionImportFileView.as_view(),
         name="submission-import-file",
     ),
@@ -102,7 +95,7 @@ urlpatterns = [
         name="submission-detail",
     ),
     path(
-        "submissions/<int:submission_id>/response-file",
+        "submissions/<int:submission_id>/file",
         SubmissionResponseFileView.as_view(),
         name="submission-response-file",
     ),
@@ -117,14 +110,9 @@ urlpatterns = [
         name="assignment-grade-all",
     ),
     path(
-        "submissions/<int:submission_id>/grading",
-        SubmissionGradingView.as_view(),
-        name="submission-grading",
-    ),
-    path(
-        "grading-results/<int:grading_result_id>",
-        GradingResultDetailView.as_view(),
-        name="grading-result-detail",
+        "submissions/<int:submission_id>/grades/<int:question_id>",
+        GradeView.as_view(),
+        name="submission-question-grade",
     ),
     path(
         "submissions/<int:submission_id>/reopen",

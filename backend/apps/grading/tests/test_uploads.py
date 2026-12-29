@@ -119,7 +119,7 @@ class PrivateUploadTests(APITestCase):
         self.assertEqual(b"".join(self.client.get(response_url).streaming_content), b"Water moves.")
 
         csv_response = self.client.post(
-            reverse("submission-import-csv", args=[assignment.id]),
+            reverse("submission-import-list", args=[assignment.id]),
             {
                 "file": SimpleUploadedFile(
                     "class list.csv", b"student_name,response_text\nBob,Answer two\n"
@@ -313,7 +313,7 @@ class PrivateUploadTests(APITestCase):
                 patch.object(default_storage, "save") as save,
             ):
                 response = self.client.post(
-                    reverse("submission-import-csv", args=[assignment.id]),
+                    reverse("submission-import-list", args=[assignment.id]),
                     {"file": SimpleUploadedFile("broken.csv", content)},
                     format="multipart",
                 )
@@ -361,7 +361,7 @@ class PrivateUploadTests(APITestCase):
     def test_csv_byte_limit_returns_413(self):
         assignment = self.make_assignment()
         response = self.client.post(
-            reverse("submission-import-csv", args=[assignment.id]),
+            reverse("submission-import-list", args=[assignment.id]),
             {
                 "file": SimpleUploadedFile(
                     "roster.csv", b"student_name,response_text\nAlex,Answer\n"
@@ -376,7 +376,7 @@ class PrivateUploadTests(APITestCase):
     def test_csv_row_limit_returns_413(self):
         assignment = self.make_assignment()
         response = self.client.post(
-            reverse("submission-import-csv", args=[assignment.id]),
+            reverse("submission-import-list", args=[assignment.id]),
             {
                 "file": SimpleUploadedFile(
                     "roster.csv", b"student_name,response_text\nA,One\nB,Two\n"
@@ -415,7 +415,7 @@ class PrivateUploadTests(APITestCase):
         ):
             with self.assertRaises(RuntimeError):
                 self.client.post(
-                    reverse("submission-import-csv", args=[assignment.id]),
+                    reverse("submission-import-list", args=[assignment.id]),
                     {
                         "file": SimpleUploadedFile(
                             "roster.csv", b"student_name,response_text\nA,One\n"

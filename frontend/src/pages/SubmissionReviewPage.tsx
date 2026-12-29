@@ -29,7 +29,9 @@ import { formatStatus } from '../lib/format'
 
 type ReviewPayload = {
   question_part_id: number
-  criterion_results: CriterionReview[]
+  grade_updated_at: string | null
+  criterion_results?: CriterionReview[]
+  score?: string | null
   feedback: string
   needs_review: boolean
 }
@@ -58,11 +60,16 @@ function MappedAnswerEditor({
   const jobs = useAIJobs()
   const drafts = useDraftSaves()
   const saved = answer.answer_text
-  const [correction, setCorrection] = useState<string | null>(null)
-  const value = correction ?? saved
+  const [correction, setCorrection] = useState<{ text: string; version: string } | null>(null)
+  const value = correction?.text ?? saved
   const dirty = value !== saved
   const save = useMutation({
-    mutationFn: (correction: string) => saveCorrection(submissionId, answer, correction),
+    mutationFn: (text: string) =>
+      saveCorrection(
+        submissionId,
+        { ...answer, updated_at: correction?.version ?? answer.updated_at },
+        text,
+      ),
     onSuccess: async () => {
       await refresh()
       setCorrection(null)
@@ -93,7 +100,11 @@ function MappedAnswerEditor({
         onChange={(source) => {
           save.reset()
           grade.reset()
-          setCorrection(source === saved ? null : source)
+          setCorrection(
+            source === saved
+              ? null
+              : { text: source, version: correction?.version ?? answer.updated_at },
+          )
         }}
         className="rounded-xl border border-slate-300 p-3"
       />
@@ -155,6 +166,19 @@ function MappedAnswerEditor({
       {(save.isError || grade.isError) && (
         <p role="alert" className="text-rose-700">
           {getApiErrorMessage(save.error ?? grade.error)}
+          {save.error instanceof ApiError && save.error.status === 409 && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={async () => {
+                await refresh()
+                setCorrection(null)
+                save.reset()
+              }}
+            >
+              Discard answer draft and reload
+            </button>
+          )}
         </p>
       )}
     </div>
@@ -184,7 +208,8 @@ function ReviewEditor({
   onSave: (payload: ReviewPayload) => Promise<unknown>
   onTotal: (questionId: number, total: number | null) => void
 }) {
-  const criteria = gradingResult?.criterion_results.length
+  const aggregate = Boolean(gradingResult && !gradingResult.criterion_results.length)
+  const criteria = gradingResult
     ? gradingResult.criterion_results
     : question.criteria.map((criterion) => ({
         criterion_id: criterion.id,
@@ -195,6 +220,8 @@ function ReviewEditor({
         feedback: '',
       }))
   const saved = JSON.stringify({
+    version: gradingResult?.updated_at ?? null,
+    score: gradingResult?.score ?? null,
     rows: criteria.map((row) => ({
       criterion_id: row.criterion_id,
       score: row.score,
@@ -204,15 +231,24 @@ function ReviewEditor({
     needsReview: gradingResult?.needs_review ?? false,
   })
   const [draft, setDraft] = useState<{
+    version: string | null
+    score: string | null
     rows: CriterionReview[]
     feedback: string
     needsReview: boolean
   }>(() => JSON.parse(saved))
   const [error, setError] = useState<string | null>(null)
+  const [baseline, setBaseline] = useState(saved)
+  const dirty = JSON.stringify(draft) !== baseline
+  const [conflict, setConflict] = useState(false)
   useEffect(() => {
-    setDraft(JSON.parse(saved))
-    setError(null)
-  }, [saved])
+    if (!dirty && saved !== baseline) {
+      setDraft(JSON.parse(saved))
+      setBaseline(saved)
+      setError(null)
+    }
+  }, [saved, baseline, dirty])
+
   const scores = draft.rows.map((row) =>
     scoreCents(
       row.score,
@@ -221,10 +257,14 @@ function ReviewEditor({
   )
   const entered = scores.filter((score) => score !== null).length
   const partialTotal = scores.reduce<number>((sum, score) => sum + (score ?? 0), 0)
-  const total = criteria.length > 0 && entered === criteria.length ? partialTotal : null
+  const total = aggregate
+    ? scoreCents(draft.score, gradingResult!.max_score)
+    : criteria.length > 0 && entered === criteria.length
+      ? partialTotal
+      : null
   const max = gradingResult?.max_score ?? question.max_marks
   const rubricMax = criteria.reduce((sum, row) => sum + Math.round(Number(row.max_points) * 100), 0)
-  const validSetup = Number(max) > 0 && rubricMax === Math.round(Number(max) * 100)
+  const validSetup = Number(max) > 0 && (aggregate || rubricMax === Math.round(Number(max) * 100))
   useEffect(() => {
     onTotal(question.question_part_id, total)
   }, [onTotal, question.question_part_id, total])
@@ -235,8 +275,8 @@ function ReviewEditor({
     }))
   const payload = {
     question_part_id: question.question_part_id,
-    grade_updated_at: gradingResult?.updated_at ?? null,
-    criterion_results: draft.rows,
+    grade_updated_at: draft.version,
+    ...(aggregate ? { score: draft.score } : { criterion_results: draft.rows }),
     feedback: draft.feedback,
     needs_review: draft.needsReview,
   }
@@ -259,10 +299,20 @@ function ReviewEditor({
         'Each score must be between zero and its criterion maximum, with at most two decimal places.',
       )
   }
+  const saveDraft = async () => {
+    try {
+      await onSave(payload)
+      setBaseline(JSON.stringify(draft))
+      setConflict(false)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) setConflict(true)
+      throw error
+    }
+  }
   useDraft(`review-${question.question_part_id}`, {
-    dirty: JSON.stringify(draft) !== saved,
+    dirty,
     validate,
-    save: () => onSave(payload),
+    save: saveDraft,
   })
   return (
     <form
@@ -271,7 +321,7 @@ function ReviewEditor({
         try {
           validate()
           setError(null)
-          void onSave(payload).catch(() => {})
+          void saveDraft().catch(() => {})
         } catch (error) {
           setError(error instanceof Error ? error.message : 'Could not save review.')
         }
@@ -367,6 +417,19 @@ function ReviewEditor({
           grades.
         </p>
       ) : null}
+      {conflict && (
+        <button
+          type="button"
+          className="mt-3 text-sm underline"
+          onClick={async () => {
+            await refresh()
+            setDraft(JSON.parse(baseline))
+            setConflict(false)
+          }}
+        >
+          Discard grade draft and reload
+        </button>
+      )}
       <fieldset disabled={isBusy || !validSetup} className="mt-5 space-y-4">
         <legend className="text-base font-semibold text-slate-900">
           Rubric marks and feedback
@@ -416,17 +479,34 @@ function ReviewEditor({
             </section>
           )
         })}
-        {!criteria.length ? (
+        {aggregate && (
+          <label>
+            Saved question score{' '}
+            <input
+              className="w-24 rounded-lg border p-2"
+              type="number"
+              min="0"
+              max={max ?? undefined}
+              step="0.01"
+              value={draft.score ?? ''}
+              onChange={(event) => setDraft({ ...draft, score: event.target.value || null })}
+            />{' '}
+            / {max}
+          </label>
+        )}
+        {!aggregate && !criteria.length ? (
           <p className="text-sm text-slate-600">
             Add rubric criteria to this question to enter grades.
           </p>
         ) : null}
-        <p className="text-sm text-slate-600" aria-live="polite">
-          {entered} of {criteria.length} criterion scores entered.{' '}
-          {total === null
-            ? `Partial total: ${(partialTotal / 100).toFixed(2)} marks.`
-            : `Total: ${(total / 100).toFixed(2)} / ${max}.`}
-        </p>
+        {!aggregate && (
+          <p className="text-sm text-slate-600" aria-live="polite">
+            {entered} of {criteria.length} criterion scores entered.{' '}
+            {total === null
+              ? `Partial total: ${(partialTotal / 100).toFixed(2)} marks.`
+              : `Total: ${(total / 100).toFixed(2)} / ${max}.`}
+          </p>
+        )}
         <label className="block text-sm font-medium text-slate-700">
           Overall feedback for {question.display_label}
           <MathField

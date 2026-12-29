@@ -1,61 +1,13 @@
+import type { StudentSubmission } from './submissions'
 import type { ReferenceAnswerItem } from './referenceAnswers'
 import type { RubricQuestion } from './rubrics'
 import { ApiError, apiRequest } from './client'
 import { aiAction } from './jobs'
 import { isSubmissionGrading } from './reviewData'
 
-export type StudentSubmission = {
-  id: number
-  assignment: number
-  student_name: string
-  student_identifier: string
-  raw_response_text: string
-  response_file_url: string | null
-  response_filename: string | null
-  ingestion_notes: string
-  upload_source: 'manual' | 'file' | 'csv'
-  has_grades: boolean
-  removed_questions: Record<string, string>
-  grading_status: 'pending' | 'grading' | 'graded' | 'reviewed' | 'finalized' | 'failed'
-  total_score: string | null
-  last_error: string
-  finalized_at: string | null
-  created_at: string
-  updated_at: string
-}
-
-export type SubmissionSummary = Pick<
-  StudentSubmission,
-  | 'id'
-  | 'student_name'
-  | 'student_identifier'
-  | 'upload_source'
-  | 'has_grades'
-  | 'grading_status'
-  | 'total_score'
-  | 'finalized_at'
-  | 'created_at'
-> & {
-  extraction_count: number
-  grading_count: number
-  stale_count: number
-}
-
-export type SubmissionImport = {
-  id: number
-  original_filename: string
-  source_file_url: string
-  row_count: number
-  created_at: string
-}
-
 export type SubmissionAnswerPart = {
   id: number
   question_part_id: number
-  part_key: string
-  source_label: string
-  display_label: string
-  question_text: string
   answer_text: string
   extraction_status: 'readable' | 'partial' | 'blank' | 'unreadable' | ''
   extraction_reason: string
@@ -78,10 +30,6 @@ export type CriterionReview = Pick<CriterionResult, 'criterion_id' | 'score' | '
 export type GradingResult = {
   id: number
   question_part_id: number
-  part_key: string
-  source_label: string
-  display_label: string
-  question_text: string
   score: string | null
   teacher_edited: boolean
   stale_reasons: string[]
@@ -100,55 +48,7 @@ export type SubmissionGrading = {
   answer_parts: SubmissionAnswerPart[]
   grading_results: GradingResult[]
   questions: RubricQuestion[]
-  reference_answers: ReferenceAnswerItem[]
-}
-
-export function listSubmissions(assignmentId: string) {
-  return apiRequest<SubmissionSummary[]>(`/api/assignments/${assignmentId}/submissions`)
-}
-
-export function listSubmissionImports(assignmentId: string) {
-  return apiRequest<SubmissionImport[]>(`/api/assignments/${assignmentId}/imports`)
-}
-
-export function createSubmission(
-  assignmentId: string,
-  payload: {
-    student_name: string
-    student_identifier?: string
-    raw_response_text?: string
-    response_file?: File | null
-  },
-) {
-  const formData = new FormData()
-  formData.append('student_name', payload.student_name)
-  formData.append('student_identifier', payload.student_identifier ?? '')
-  formData.append('raw_response_text', payload.raw_response_text ?? '')
-  if (payload.response_file) {
-    formData.append('response_file', payload.response_file)
-  }
-
-  return apiRequest<StudentSubmission>(`/api/assignments/${assignmentId}/submissions`, {
-    method: 'POST',
-    body: formData,
-  })
-}
-
-export function importSubmissionsCsv(assignmentId: string, file: File) {
-  const formData = new FormData()
-  formData.append('file', file)
-
-  return apiRequest<StudentSubmission[]>(
-    `/api/assignments/${assignmentId}/submissions/import-csv`,
-    {
-      method: 'POST',
-      body: formData,
-    },
-  )
-}
-
-export function getSubmission(submissionId: number) {
-  return apiRequest<StudentSubmission>(`/api/submissions/${submissionId}`)
+  reference_answers: Pick<ReferenceAnswerItem, 'question_part_id' | 'answer_text'>[]
 }
 
 export function saveCorrection(
@@ -193,7 +93,7 @@ export function gradeAllSubmissions(assignmentId: string, version?: string) {
 }
 
 export async function getSubmissionGrading(submissionId: number) {
-  const data = await apiRequest<unknown>(`/api/submissions/${submissionId}/grading`)
+  const data = await apiRequest<unknown>(`/api/submissions/${submissionId}`)
   if (!isSubmissionGrading(data)) {
     throw new ApiError('Could not load the review data. Refresh the page and try again.', 200, null)
   }
@@ -210,29 +110,17 @@ export function saveQuestionReview(
   submissionId: number,
   payload: {
     question_part_id: number
-    grade_updated_at?: string | null
-    criterion_results: CriterionReview[]
+    grade_updated_at: string | null
+    score?: string | null
+    criterion_results?: CriterionReview[]
     feedback: string
     needs_review: boolean
   },
 ) {
-  return apiRequest<GradingResult>(`/api/submissions/${submissionId}/grading`, {
+  const { question_part_id, ...edit } = payload
+  return apiRequest<GradingResult>(`/api/submissions/${submissionId}/grades/${question_part_id}`, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function updateGradingResult(
-  gradingResultId: number,
-  payload: {
-    score?: string | null
-    feedback?: string
-    needs_review?: boolean
-  },
-) {
-  return apiRequest<GradingResult>(`/api/grading-results/${gradingResultId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(edit),
   })
 }
 

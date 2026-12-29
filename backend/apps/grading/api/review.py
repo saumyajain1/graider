@@ -9,11 +9,12 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema_view
 from rest_framework import serializers
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.response import Response
 
 from apps.ai_jobs.job_management import lock_coordinator
 from apps.ai_jobs.models import ACTIVE_STATES, AIJob
+from apps.assignments.models import Assignment
 from config.schema import APIErrorSerializer, api_schema
 
 from ..models import (
@@ -31,8 +32,6 @@ from ..services.review import (
 )
 from ..services.scoring import criterion_snapshots
 from .reference_answers import (
-    ReferenceAnswerItemSerializer,
-    TargetQuestionSerializer,
     build_reference_answer_item,
 )
 from .rubrics import RubricQuestionSerializer, build_rubric_question_item
@@ -48,21 +47,13 @@ class MappedAnswerEditSerializer(serializers.Serializer):
 
 
 class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
-    question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)
-    part_key = serializers.CharField(source="question_part.part_key", read_only=True)
-    source_label = serializers.CharField(source="question_part.source_label", read_only=True)
-    display_label = serializers.CharField(source="question_part.display_label", read_only=True)
-    question_text = serializers.CharField(source="question_part.text", read_only=True)
+    question_part_id = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = SubmissionAnswerPart
         fields = (
             "id",
             "question_part_id",
-            "part_key",
-            "source_label",
-            "display_label",
-            "question_text",
             "answer_text",
             "extraction_status",
             "extraction_reason",
@@ -98,21 +89,13 @@ class GradingResultSerializer(serializers.ModelSerializer):
         return reasons
 
     criterion_results = CriterionResultSerializer(many=True, read_only=True)
-    question_part_id = serializers.IntegerField(source="question_part.id", read_only=True)
-    part_key = serializers.CharField(source="question_part.part_key", read_only=True)
-    source_label = serializers.CharField(source="question_part.source_label", read_only=True)
-    display_label = serializers.CharField(source="question_part.display_label", read_only=True)
-    question_text = serializers.CharField(source="question_part.text", read_only=True)
+    question_part_id = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = GradingResult
         fields = (
             "id",
             "question_part_id",
-            "part_key",
-            "source_label",
-            "display_label",
-            "question_text",
             "score",
             "max_score",
             "teacher_edited",
@@ -129,13 +112,21 @@ class GradingResultSerializer(serializers.ModelSerializer):
 
 class CriterionReviewSerializer(serializers.Serializer):
     criterion_id = serializers.IntegerField()
-    score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True, min_value=0)
+    score = serializers.DecimalField(
+        max_digits=6, decimal_places=2, allow_null=True, min_value=0, required=False
+    )
     feedback = serializers.CharField(
-        trim_whitespace=False, validators=[validate_math], allow_blank=True
+        trim_whitespace=False, validators=[validate_math], allow_blank=True, required=False
     )
 
 
+class GradeConflict(APIException):
+    status_code = 409
+    default_detail = "The grade changed. Reload before saving."
+
+
 class GradingResultReviewSerializer(serializers.Serializer):
+    grade_updated_at = serializers.DateTimeField(allow_null=True)
     criterion_results = CriterionReviewSerializer(many=True, required=False, allow_empty=False)
     score = serializers.DecimalField(
         max_digits=6,
@@ -151,6 +142,16 @@ class GradingResultReviewSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         result = self.context["grading_result"]
+        if "grade_updated_at" not in attrs:
+            raise serializers.ValidationError(
+                {"grade_updated_at": "Provide the displayed grade version or null for a new grade."}
+            )
+        if attrs["grade_updated_at"] != result.updated_at:
+            raise GradeConflict()
+        if result.pk and not result.criterion_results and "criterion_results" in attrs:
+            raise serializers.ValidationError("Edit this historical question score directly.")
+        if not result.pk and "criterion_results" not in attrs:
+            raise serializers.ValidationError("Enter the rubric criteria for a new grade.")
         if "criterion_results" not in attrs:
             if result.criterion_results and "score" in attrs:
                 raise serializers.ValidationError(
@@ -188,7 +189,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
             )
         for row in rows:
             edit = incoming[row["criterion_id"]]
-            score = edit["score"]
+            score = edit.get("score", Decimal(row["score"]) if row["score"] is not None else None)
             if score is not None and score > Decimal(row["max_points"]):
                 raise serializers.ValidationError(
                     {
@@ -196,7 +197,7 @@ class GradingResultReviewSerializer(serializers.Serializer):
                     }
                 )
             row["score"] = str(score) if score is not None else None
-            row["feedback"] = edit["feedback"]
+            row["feedback"] = edit.get("feedback", row["feedback"])
         total = (
             sum(Decimal(row["score"]) for row in rows)
             if all(row["score"] is not None for row in rows)
@@ -234,10 +235,9 @@ class GradingResultReviewSerializer(serializers.Serializer):
         }
 
 
-class SubmissionQuestionReviewSerializer(GradingResultReviewSerializer):
-    grade_updated_at = serializers.DateTimeField(required=False, allow_null=True)
+class ReviewReferenceSerializer(serializers.Serializer):
     question_part_id = serializers.IntegerField()
-    criterion_results = CriterionReviewSerializer(many=True, allow_empty=False)
+    answer_text = serializers.CharField(allow_blank=True)
 
 
 class SubmissionGradingSerializer(serializers.Serializer):
@@ -245,7 +245,7 @@ class SubmissionGradingSerializer(serializers.Serializer):
     answer_parts = SubmissionAnswerPartSerializer(many=True)
     grading_results = GradingResultSerializer(many=True)
     questions = RubricQuestionSerializer(many=True)
-    reference_answers = ReferenceAnswerItemSerializer(many=True)
+    reference_answers = ReviewReferenceSerializer(many=True)
 
 
 def serialize_submission_grading(submission):
@@ -257,9 +257,7 @@ def serialize_submission_grading(submission):
     return {
         "submission": submission,
         "answer_parts": submission.answer_parts.all(),
-        "grading_results": submission.grading_results.select_related(
-            "question_part__assignment", "question_part__reference_answer"
-        ).prefetch_related("question_part__rubric_criteria"),
+        "grading_results": submission.grading_results.all(),
         "questions": [build_rubric_question_item(question) for question in questions],
         "reference_answers": [build_reference_answer_item(question) for question in questions],
     }
@@ -320,47 +318,12 @@ class RemovedQuestionNoticeView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     get=api_schema(response=SubmissionGradingSerializer),
-    patch=api_schema(
-        request=SubmissionQuestionReviewSerializer,
-        response=GradingResultSerializer,
-        errors={409: APIErrorSerializer},
-    ),
 )
-class SubmissionGradingView(TeacherScopedArtifactView):
+class SubmissionDetailView(TeacherScopedArtifactView):
     def get(self, request, submission_id):
         submission = self.get_submission(submission_id)
         payload = serialize_submission_grading(submission)
         return Response(SubmissionGradingSerializer(payload).data)
-
-    def patch(self, request, submission_id):
-        submission = self.get_submission(submission_id)
-        target = TargetQuestionSerializer(data=request.data)
-        target.fields["question_part_id"].required = True
-        target.fields["question_part_id"].allow_null = False
-        target.is_valid(raise_exception=True)
-        question = get_object_or_404(
-            question_queryset_for_assignment(submission.assignment),
-            pk=target.validated_data.get("question_part_id"),
-        )
-        result = submission.grading_results.filter(question_part=question).first()
-        if result is None:
-            result = GradingResult(
-                submission=submission, question_part=question, max_score=question.max_marks or 0
-            )
-        serializer = SubmissionQuestionReviewSerializer(
-            data=request.data, context={"grading_result": result}
-        )
-        serializer.is_valid(raise_exception=True)
-        if (
-            serializer.validated_data.get("grade_updated_at", result.updated_at)
-            != result.updated_at
-        ):
-            return Response({"detail": "The grade changed. Reload before saving."}, status=409)
-        try:
-            result = save_grading_review(result, **serializer.normalized_data())
-        except SubmissionGradingInProgressError as exc:
-            return Response({"detail": str(exc)}, status=409)
-        return Response(GradingResultSerializer(result).data)
 
 
 @extend_schema_view(
@@ -368,22 +331,36 @@ class SubmissionGradingView(TeacherScopedArtifactView):
         request=GradingResultReviewSerializer,
         response=GradingResultSerializer,
         errors={409: APIErrorSerializer},
-    ),
+    )
 )
-class GradingResultDetailView(TeacherScopedArtifactView):
-    def patch(self, request, grading_result_id):
-        grading_result = self.get_grading_result(grading_result_id)
+class GradeView(TeacherScopedArtifactView):
+    @transaction.atomic
+    def patch(self, request, submission_id, question_id):
+        owned = self.get_submission(submission_id)
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=owned.assignment_id, teacher=request.user
+        )
+        self.require_reviewed_questions(assignment)
+        submission = get_object_or_404(assignment.submissions.select_for_update(), pk=submission_id)
+        question = get_object_or_404(
+            question_queryset_for_assignment(assignment).select_for_update(), pk=question_id
+        )
+        result = (
+            submission.grading_results.select_for_update().filter(question_part=question).first()
+        )
+        if result is None:
+            result = GradingResult(
+                submission=submission, question_part=question, max_score=question.max_marks or 0
+            )
         serializer = GradingResultReviewSerializer(
-            data=request.data,
-            context={"grading_result": grading_result},
+            data=request.data, context={"grading_result": result}
         )
         serializer.is_valid(raise_exception=True)
         try:
-            grading_result = save_grading_review(grading_result, **serializer.normalized_data())
+            result = save_grading_review(result, **serializer.normalized_data())
         except SubmissionGradingInProgressError as exc:
             return Response({"detail": str(exc)}, status=409)
-
-        return Response(GradingResultSerializer(grading_result).data)
+        return Response(GradingResultSerializer(result).data)
 
 
 @extend_schema_view(

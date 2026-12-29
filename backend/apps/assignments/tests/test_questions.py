@@ -348,7 +348,7 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         student = StudentSubmission.objects.create(
             assignment=assignment, student_name="Morgan", raw_response_text="42"
         )
-        for route in ("submission-detail", "submission-grading"):
+        for route in ("submission-detail",):
             self.assertEqual(self.client.get(reverse(route, args=[student.pk])).status_code, 400)
         for route in ("submission-grade", "submission-finalize"):
             self.assertEqual(

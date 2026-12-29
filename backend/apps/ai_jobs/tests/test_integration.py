@@ -278,7 +278,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         self.assertEqual(
             next(row for row in rows if row["id"] == second.id)["grading_status"], "pending"
         )
-        result = self.client.get(f"/api/submissions/{self.submission.id}/grading").data
+        result = self.client.get(f"/api/submissions/{self.submission.id}").data
         self.assertEqual(len(result["grading_results"][0]["criterion_results"]), 2)
         self.assertNotEqual(
             self.client.get(f"/api/ai/jobs/{response.data['id']}/").data["state"], "succeeded"

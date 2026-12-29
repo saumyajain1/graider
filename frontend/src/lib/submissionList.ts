@@ -1,4 +1,4 @@
-import type { SubmissionSummary } from '../api/grading'
+import type { SubmissionSummary } from '../api/submissions'
 import type { AIJob } from '../api/jobs'
 import { formatStatus } from './format.ts'
 import { jobLabels } from './aiJobs.ts'

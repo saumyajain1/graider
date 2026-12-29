@@ -512,9 +512,7 @@ def main():
                             )
                         }
                     else:
-                        detail = request(
-                            "GET", f"/api/submissions/{completed[0]['id']}/grading"
-                        ).json()
+                        detail = request("GET", f"/api/submissions/{completed[0]['id']}").json()
                     assert len(detail["grading_results"]) == 10
                     assert all(
                         len(row["criterion_results"]) == 2 for row in detail["grading_results"]
@@ -539,7 +537,7 @@ def main():
             if args.quiet_observation:
                 # Confirm normal owned API visibility after the recorded grading interval.
                 assert request("GET", f"/api/ai/jobs/{parent_id}/").json()["state"] == "succeeded"
-                detail = request("GET", f"/api/submissions/{completed[0]['id']}/grading").json()
+                detail = request("GET", f"/api/submissions/{completed[0]['id']}").json()
                 assert len(detail["grading_results"]) == 10
             report.update(
                 workload_seconds=round(time.monotonic() - accepted, 2),

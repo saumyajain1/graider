@@ -130,9 +130,7 @@ class SubmissionImportSerializer(serializers.ModelSerializer):
         fields = ("id", "original_filename", "source_file_url", "row_count", "created_at")
 
     def get_source_file_url(self, obj) -> str:
-        return file_api_url(
-            "submission-import-file", assignment_id=obj.assignment_id, import_id=obj.id
-        )
+        return file_api_url("submission-import-file", import_id=obj.id)
 
 
 class SubmissionCreateSerializer(serializers.Serializer):
@@ -220,13 +218,14 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
+    get=api_schema(response=SubmissionImportSerializer(many=True)),
     post=api_schema(
         request=SubmissionCsvUploadSerializer,
-        response=StudentSubmissionSerializer(many=True),
+        response=SubmissionImportSerializer,
         code=201,
     ),
 )
-class SubmissionImportCsvView(TeacherScopedArtifactView):
+class SubmissionImportListView(TeacherScopedArtifactView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, assignment_id):
@@ -249,17 +248,10 @@ class SubmissionImportCsvView(TeacherScopedArtifactView):
                 Assignment.objects.select_for_update().get(pk=assignment.pk)
                 check_submission_capacity(assignment, len(submissions))
                 csv_import.save()
-                created = StudentSubmission.objects.bulk_create(submissions)
+                StudentSubmission.objects.bulk_create(submissions)
 
-        return Response(
-            StudentSubmissionSerializer(created, many=True).data, status=status.HTTP_201_CREATED
-        )
+        return Response(SubmissionImportSerializer(csv_import).data, status=status.HTTP_201_CREATED)
 
-
-@extend_schema_view(
-    get=api_schema(response=SubmissionImportSerializer(many=True)),
-)
-class SubmissionImportListView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         return Response(SubmissionImportSerializer(assignment.csv_imports.all(), many=True).data)
@@ -269,19 +261,12 @@ class SubmissionImportListView(TeacherScopedArtifactView):
     get=api_schema(response={(200, "text/csv"): OpenApiTypes.BINARY}),
 )
 class SubmissionImportFileView(TeacherScopedArtifactView):
-    def get(self, request, assignment_id, import_id):
-        assignment = self.get_assignment(assignment_id)
-        csv_import = get_object_or_404(assignment.csv_imports, pk=import_id)
+    def get(self, request, import_id):
+        csv_import = get_object_or_404(
+            SubmissionImport, pk=import_id, assignment__teacher=request.user
+        )
+        self.require_reviewed_questions(csv_import.assignment)
         return private_file_response(csv_import.source_file, csv_import.original_filename)
-
-
-@extend_schema_view(
-    get=api_schema(response=StudentSubmissionSerializer),
-)
-class SubmissionDetailView(TeacherScopedArtifactView):
-    def get(self, request, submission_id):
-        submission = self.get_submission(submission_id)
-        return Response(StudentSubmissionSerializer(submission).data)
 
 
 @extend_schema_view(

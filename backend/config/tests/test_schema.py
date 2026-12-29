@@ -80,7 +80,7 @@ class GeneratedSchemaTests(SimpleTestCase):
         self.assertEqual(
             download["responses"]["200"]["content"]["text/csv"]["schema"]["format"], "binary"
         )
-        csv = paths["/api/assignments/{assignment_id}/submissions/import-csv"]["post"]
+        csv = paths["/api/assignments/{assignment_id}/submission-imports"]["post"]
         self.assertIn("multipart/form-data", csv["requestBody"]["content"])
         self.assertEqual(
             paths["/api/auth/logout"]["post"]["responses"]["204"],

@@ -64,7 +64,8 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             student_identifier="2026-01",
             raw_response_text="Water crosses a membrane.",
         )
-        self.url = reverse("submission-grading", args=[self.submission.pk])
+        self.url = reverse("submission-question-grade", args=[self.submission.pk, self.question.pk])
+        self.review_url = reverse("submission-detail", args=[self.submission.pk])
 
     def grade(self, scores=(1.5, 2)):
         return GeneratedQuestionGradeSchema(
@@ -84,7 +85,9 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
 
     def review_payload(self, scores=("1.00", "2.00")):
         return {
-            "question_part_id": self.question.pk,
+            "grade_updated_at": self.submission.grading_results.filter(question_part=self.question)
+            .values_list("updated_at", flat=True)
+            .first(),
             "criterion_results": [
                 {
                     "criterion_id": criterion.pk,
@@ -142,7 +145,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.submission.total_score, Decimal("3.50"))
         self.assertEqual(grade.call_args.args[1], self.question.reference_answer.answer_text)
         self.assertIn(self.criteria[1].description, grade.call_args.args[2])
-        response = self.client.get(self.url)
+        response = self.client.get(self.review_url)
         rows = response.data["grading_results"][0]["criterion_results"]
         self.assertEqual(rows[1]["score"], "2.00")
         self.assertEqual(rows[1]["max_points"], "3.00")
@@ -151,7 +154,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
     @patch("ai.operations.grade_question_part")
     def test_grade_warnings_follow_published_inputs_and_preserve_teacher_edits(self, grade):
         def warnings():
-            return self.client.get(self.url).data["grading_results"][0]["stale_reasons"]
+            return self.client.get(self.review_url).data["grading_results"][0]["stale_reasons"]
 
         grade.return_value = self.grade()
         with self.mapping():
@@ -188,13 +191,13 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
     def test_teacher_only_grade_is_independent_of_the_grading_model(self):
         self.client.patch(self.url, self.review_payload(), format="json")
         with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
-            result = self.client.get(self.url).data["grading_results"][0]
+            result = self.client.get(self.review_url).data["grading_results"][0]
         self.assertEqual(result["stale_reasons"], [])
 
     @patch("ai.operations.grade_question_part")
     def test_current_grade_round_trip_through_review_regrade_and_csv(self, grade):
         def check_saved(total, feedback):
-            result = self.client.get(self.url).data["grading_results"][0]
+            result = self.client.get(self.review_url).data["grading_results"][0]
             self.assertEqual(result["score"], total)
             self.assertEqual(result["feedback"], feedback)
             csv_result = self.client.get(
@@ -264,15 +267,15 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertIsNone(row["total_score"])
         self.assertEqual(row["extraction_count"], 0)
         detail = reverse("submission-detail", args=[self.submission.id])
-        self.assertEqual(self.client.get(detail).data["raw_response_text"], secret)
-        review = self.client.get(self.url).data
+        self.assertEqual(self.client.get(detail).data["submission"]["raw_response_text"], secret)
+        review = self.client.get(self.review_url).data
         self.assertEqual(review["submission"]["raw_response_text"], secret)
-        self.assertIn("response-file", review["submission"]["response_file_url"])
+        self.assertIn("/file", review["submission"]["response_file_url"])
         self.assertEqual(review["answer_parts"][0]["answer_text"], secret)
         self.client.force_authenticate(
             User.objects.create_user(email="second@example.com", password="test-only")
         )
-        for path in [url, detail, self.url]:
+        for path in [url, detail]:
             self.assertEqual(self.client.get(path).status_code, 404)
 
     @patch("ai.operations.grade_question_part")
@@ -341,7 +344,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         # are no recorded changes on the grade itself.
         self.question.reference_answer.answer_text = "Use the updated reference."
         self.question.reference_answer.save()
-        review = self.client.get(self.url).data["grading_results"][0]
+        review = self.client.get(self.review_url).data["grading_results"][0]
         self.assertIn("Reference answer changed", review["stale_reasons"])
         latest = next(
             item for item in self.client.get(url).data if item["id"] == self.submission.pk
@@ -356,7 +359,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         path = reverse("assignment-grade-all", args=[self.assignment.pk])
         self.assertEqual(self.client.post(path, {}, format="json").status_code, 400)
         self.assertFalse(AIJob.objects.exists())
-        self.assertTrue(self.client.get(self.url).data["submission"]["has_grades"])
+        self.assertTrue(self.client.get(self.review_url).data["submission"]["has_grades"])
 
     def test_stale_teacher_draft_cannot_replace_a_newer_grade(self):
         payload = self.review_payload()
@@ -386,7 +389,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertFalse(AIJob.objects.exists())
 
     def test_ungraded_review_exposes_questions_without_writing_empty_results(self):
-        response = self.client.get(self.url)
+        response = self.client.get(self.review_url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["questions"][0]["criteria"]), 2)
         self.assertIn("Teacher reference", response.data["reference_answers"][0]["answer_text"])
@@ -542,7 +545,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             )
             self.run_submission_job(self.submission)
         self.assertEqual(grade.call_args.args[3], "Value\n42\nx=8")
-        response = self.client.get(self.url)
+        response = self.client.get(self.review_url)
         self.assertTrue(response.data["grading_results"][0]["needs_review"])
         self.assertEqual(response.data["answer_parts"][0]["extraction_status"], "partial")
         self.assertEqual(
@@ -552,7 +555,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         payload = self.review_payload()
         payload["needs_review"] = False
         self.assertEqual(self.client.patch(self.url, payload, format="json").status_code, 200)
-        saved = self.client.get(self.url).data
+        saved = self.client.get(self.review_url).data
         self.assertFalse(saved["grading_results"][0]["needs_review"])
         self.assertIn("exponent", saved["answer_parts"][0]["extraction_reason"])
         self.assertEqual(
@@ -575,7 +578,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                 extraction_reason="Page 1 contains only a diagram.",
             )
             self.run_submission_job(self.submission)
-        item = self.client.get(self.url).data["answer_parts"][0]
+        item = self.client.get(self.review_url).data["answer_parts"][0]
         self.assertEqual(item["extraction_status"], "unreadable")
         self.assertIn("diagram", item["extraction_reason"])
         self.assertEqual(GradingResult.objects.get().score, 0)
@@ -616,7 +619,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         grade.return_value = self.grade()
         with self.mapping():
             self.run_submission_job(self.submission)
-        mapped = self.client.get(self.url).data["answer_parts"][0]
+        mapped = self.client.get(self.review_url).data["answer_parts"][0]
         route = reverse("mapped-answer-edit", args=[self.submission.id, self.question.pk])
         payload = {"updated_at": mapped["updated_at"], "answer_text": "Working\n42"}
         response = self.client.patch(route, payload, format="json")
@@ -625,7 +628,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertNotIn("extracted_answer_text", response.data)
         self.assertNotIn("teacher_correction", response.data)
         listing = reverse("submission-list", args=[self.assignment.pk])
-        result = self.client.get(self.url).data["grading_results"][0]
+        result = self.client.get(self.review_url).data["grading_results"][0]
         self.assertEqual(result["stale_reasons"], ["Answer changed"])
         self.assertEqual(result["score"], "3.50")
         self.assertFalse(result["needs_review"])
@@ -664,7 +667,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.ai_provider.assert_not_called()
         self.assertEqual(grade.call_count, 2)
         self.assertEqual(grade.call_args.args[3], "Working\n42")
-        saved = self.client.get(self.url).data["answer_parts"][0]
+        saved = self.client.get(self.review_url).data["answer_parts"][0]
         self.assertEqual(saved, response.data)
         self.assertEqual(self.client.get(listing).data[0]["stale_count"], 0)
         self.assertEqual(GradingResult.objects.get().score, Decimal("5.00"))
@@ -674,7 +677,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         grade.return_value = self.grade()
         with self.mapping():
             self.run_submission_job(self.submission)
-        mapped = self.client.get(self.url).data["answer_parts"][0]
+        mapped = self.client.get(self.review_url).data["answer_parts"][0]
         route = reverse("mapped-answer-edit", args=[self.submission.pk, self.question.pk])
         edited = self.client.patch(
             route, {"answer_text": "", "updated_at": mapped["updated_at"]}, format="json"
@@ -685,7 +688,9 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.run_submission_job(self.submission, regrade=True)
         grade.assert_not_called()
         self.ai_provider.assert_not_called()
-        self.assertEqual(self.client.get(self.url).data["answer_parts"][0]["answer_text"], "")
+        self.assertEqual(
+            self.client.get(self.review_url).data["answer_parts"][0]["answer_text"], ""
+        )
         self.assertEqual(GradingResult.objects.get().score, 0)
 
     def test_legacy_aggregate_is_not_fabricated_into_criterion_marks(self):
@@ -695,7 +700,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             score=4,
             max_score=5,
         )
-        response = self.client.get(self.url)
+        response = self.client.get(self.review_url)
         self.assertEqual(response.data["grading_results"][0]["score"], "4.00")
         self.assertEqual(response.data["grading_results"][0]["criterion_results"], [])
         self.assertEqual(len(response.data["questions"][0]["criteria"]), 2)

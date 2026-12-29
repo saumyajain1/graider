@@ -35,6 +35,11 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.payload = grading.CriterionGradingTests.review_payload(self, ("2", "3"))
 
     def saved_grade(self):
+        self.payload["grade_updated_at"] = (
+            self.submission.grading_results.filter(question_part=self.question)
+            .values_list("updated_at", flat=True)
+            .first()
+        )
         response = self.client.patch(self.url, self.payload, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         return self.submission.grading_results.get(question_part=self.question)
@@ -88,7 +93,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.submission.response_file.save(
             "work.txt", SimpleUploadedFile("work.txt", b"Private student text")
         )
-        imports = reverse("submission-import-csv", args=[assignment_id])
+        imports = reverse("submission-import-list", args=[assignment_id])
         response = self.client.post(
             imports,
             {
@@ -183,9 +188,11 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.saved_grade().score, 5)
         units = extra.rubric_criteria.get()
         revised = self.client.patch(
-            self.url,
+            reverse("submission-question-grade", args=[self.submission.pk, extra.pk]),
             {
-                "question_part_id": extra.pk,
+                "grade_updated_at": self.submission.grading_results.get(
+                    question_part=extra
+                ).updated_at,
                 "criterion_results": [{"criterion_id": units.pk, "score": "1", "feedback": "OK"}],
                 "feedback": "Reviewed separately.",
             },
@@ -204,7 +211,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.export()["total_score"], "3.50")
         remove = reverse("question-detail", args=[extra.pk])
         self.assertEqual(self.approved(self.client.delete, remove).status_code, 204)
-        review = self.client.get(self.url).data
+        review = self.client.get(self.review_url).data
         self.assertEqual(review["submission"]["total_score"], "2.50")
         self.assertEqual(review["grading_results"][0]["feedback"], "Teacher summary.")
         self.assertEqual(review["answer_parts"][0]["extraction_reason"], "Unclear last word.")
@@ -477,7 +484,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.assertNotIn("Q1_score", row)
         self.assertEqual(row["total_score"], "5.00")
         self.assertEqual(row["Q2_score"], "5.00")
-        review = self.client.get(self.url).data
+        review = self.client.get(self.review_url).data
         self.assertEqual(review["submission"]["total_score"], "5.00")
         self.assertEqual(review["grading_results"][0]["score"], "5.00")
         dismiss = reverse("removed-question-notice", args=[self.submission.pk, self.question.pk])
@@ -537,7 +544,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         )
         self.assertIn(
             "Maximum marks changed",
-            self.client.get(self.url).data["grading_results"][0]["stale_reasons"],
+            self.client.get(self.review_url).data["grading_results"][0]["stale_reasons"],
         )
 
     def test_impossible_scaling_is_rejected_and_unchanged_setup_is_preserved(self):
@@ -563,7 +570,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.approved(self.client.delete, self.rubric).status_code, 204)
         self.assertEqual(
-            self.client.get(self.url).data["grading_results"][0]["stale_reasons"],
+            self.client.get(self.review_url).data["grading_results"][0]["stale_reasons"],
             ["Rubric changed"],
         )
         result.refresh_from_db()
@@ -572,7 +579,7 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         self.assertEqual(result.score, 5)
         self.assertEqual(self.submission.grading_status, "finalized")
         self.assertEqual(self.export()["Q1_score"], "5.00")
-        self.assertEqual(self.client.patch(self.url, self.payload, format="json").status_code, 200)
+        self.assertEqual(self.saved_grade().score, 5)
 
     def test_rubric_addition_and_late_edits_to_background_replacements(self):
         self.saved_grade()
