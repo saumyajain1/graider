@@ -1,28 +1,26 @@
 """Capture JSON-only execution recipes. Never create a provider client here."""
 
-import hashlib
-import json
-import os
 from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from common.fingerprints import fingerprint
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED
-from apps.grading.services.openai_client import LLMConfigurationError, get_reasoning_effort
 from apps.grading.services.saved_work import impact_version
 from apps.grading.services.submission_workflow import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
 )
+from config.ai_config import PROMPT_VERSION, ai_configuration
 
 from .models import AIJob
 
 SNAPSHOT_VERSION = 1
-PROMPT_VERSION = 3
+
 OUTPUT_SCHEMA_VERSION = 1
 
 
@@ -33,12 +31,6 @@ def output_schema_version(operation):
     if operation == AIJob.Operation.GRADE:
         return 4
     return OUTPUT_SCHEMA_VERSION
-
-
-def fingerprint(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
 
 
 def inputs_unchanged(original, current):
@@ -56,26 +48,6 @@ def inputs_unchanged(original, current):
                 part["rubric"] = []
         projected.append(value)
     return fingerprint(projected[0]) == fingerprint(projected[1])
-
-
-def ai_configuration():
-    tasks = {
-        "question_generation": "OPENAI_QUESTION_MODEL",
-        "reference_answer": "OPENAI_ARTIFACT_MODEL",
-        "rubric_generation": "OPENAI_ARTIFACT_MODEL",
-        "answer_mapping": "OPENAI_MAPPING_MODEL",
-        "submission_grading": "OPENAI_GRADING_MODEL",
-    }
-    try:
-        return {
-            task: {
-                "model": os.getenv(variable, "gpt-6-luna"),
-                "reasoning_effort": get_reasoning_effort(task),
-            }
-            for task, variable in tasks.items()
-        }
-    except LLMConfigurationError as exc:
-        raise ValidationError("Invalid AI model/reasoning configuration.") from exc
 
 
 def pdf_input(field, enabled, label):

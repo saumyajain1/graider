@@ -1,6 +1,8 @@
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from ai.operations import generate_question_parts
+from ai.output_schemas import GeneratedQuestionSetSchema
 from django.urls import reverse
 from pydantic import ValidationError
 from rest_framework.test import APITestCase
@@ -11,9 +13,7 @@ from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
 from ..models import GradingResult, ReferenceAnswer, RubricCriterion, StudentSubmission
-from ..services.generation import generate_question_parts
 from ..services.mark_scaling import scale_criteria
-from ..services.schemas import GeneratedQuestionSetSchema
 from ..services.submission_workflow import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
@@ -111,10 +111,10 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
                 {"text": "Explain its effect on cells.", "max_marks": 5, "source_label": "1.2"},
             ]
         )
-        with patch("apps.grading.services.generation.OpenAIChatService") as service:
-            parse = service.return_value.parse
-            parse.return_value = proposed
-            result = generate_question_parts(self.assignment)
+        service = Mock()
+        parse = service.parse
+        parse.return_value = proposed
+        result = generate_question_parts(self.assignment, service=service)
         self.assertEqual(sum(part.max_marks for part in result.parts), 8)
         self.assertIn(self.assignment.raw_assignment_text, parse.call_args.kwargs["user_prompt"])
         self.assertIn("Never estimate or distribute marks", parse.call_args.kwargs["system_prompt"])
@@ -138,7 +138,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             with self.subTest(marks=marks), self.assertRaises(ValidationError):
                 GeneratedQuestionSetSchema(parts=[{"text": "Question", "max_marks": marks}])
 
-    @patch("apps.grading.services.openai_client.OpenAI")
+    @patch("ai.providers.OpenAI")
     def test_grading_rejects_missing_or_zero_marks_before_provider_call(self, mapping):
         for marks in (None, Decimal("0")):
             self.question.max_marks = marks

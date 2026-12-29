@@ -1,10 +1,10 @@
 from decimal import Decimal
 
+from common.uploads import file_api_url
 from rest_framework import serializers
 
 from apps.assignments.models import QuestionPart
 from apps.assignments.serializers import validate_math
-from apps.uploads import file_api_url
 
 from .models import (
     GradingResult,
@@ -14,6 +14,7 @@ from .models import (
     SubmissionAnswerPart,
     SubmissionImport,
 )
+from .services.freshness import current_inputs, live_parts
 from .services.submission_workflow import criterion_snapshots
 
 
@@ -317,18 +318,9 @@ class GradingResultSerializer(serializers.ModelSerializer):
     def get_stale_reasons(self, result) -> list[str]:
         if not result.grading_inputs:
             return result.stale_changes
-        from apps.ai_jobs import snapshots
-        from apps.ai_jobs.recipes import grade_fingerprints
-
-        if "grading_configuration" not in self.context:
-            self.context["grading_configuration"] = snapshots.ai_configuration()[
-                "submission_grading"
-            ]
-        current = grade_fingerprints(
-            result.question_part,
-            self.context["grading_configuration"],
-            snapshots.PROMPT_VERSION,
-        )
+        if "fingerprints" not in self.context:
+            self.context["fingerprints"] = dict(current_inputs(result.submission.assignment))
+        current = self.context["fingerprints"].get(result.question_part_id, {})
         reasons = list(result.stale_changes)
         for key, value in result.grading_inputs.items():
             reason = key + " changed"
@@ -398,7 +390,16 @@ class GradingResultReviewSerializer(serializers.Serializer):
             return attrs
         rows = [
             dict(row)
-            for row in (result.criterion_results or criterion_snapshots(result.question_part))
+            for row in (
+                result.criterion_results
+                or criterion_snapshots(
+                    next(
+                        p
+                        for p in live_parts(result.question_part.assignment)
+                        if p.id == result.question_part_id
+                    )
+                )
+            )
         ]
         incoming = {row["criterion_id"]: row for row in attrs["criterion_results"]}
         if (

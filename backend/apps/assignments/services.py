@@ -1,23 +1,12 @@
 import logging
 
+from common.uploads import UploadTooLarge, check_file_size, check_text_length, inspect_pdf
 from django.conf import settings
-from pypdf import PdfReader
 from rest_framework.exceptions import ValidationError
-
-from apps.uploads import UploadTooLarge, check_file_size, check_text_length
 
 logger = logging.getLogger(__name__)
 
 SUPPORTED_TEXT_UPLOAD_EXTENSIONS = (".txt", ".pdf")
-
-
-def inspect_pdf(stream):
-    reader = PdfReader(stream, strict=True)
-    if reader.is_encrypted or not reader.pages:
-        raise ValueError("Encrypted or empty PDF")
-    if len(reader.pages) > settings.GRAIDER_MAX_PDF_PAGES:
-        raise UploadTooLarge(f"PDF exceeds the {settings.GRAIDER_MAX_PDF_PAGES}-page limit.")
-    return reader
 
 
 def extract_assignment_source(upload):

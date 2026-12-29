@@ -1,7 +1,9 @@
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock
 
+from ai.operations import generate_question_parts
+from ai.output_schemas import GeneratedQuestionSetSchema
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -12,6 +14,7 @@ from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
+from apps.grading.services.freshness import live_parts
 
 from ..models import (
     GradingResult,
@@ -20,8 +23,6 @@ from ..models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from ..services.generation import build_shared_context, generate_question_parts
-from ..services.schemas import GeneratedQuestionSetSchema
 
 
 def build_pdf(text):
@@ -111,7 +112,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertIsNone(other_result.score)
 
     def test_reference_answer_generation_surfaces_llm_failures(self):
-        from ..services import LLMGenerationError
+        from ai.exceptions import LLMGenerationError
 
         self.ai_outputs["reference_answer"] = LLMGenerationError("Malformed model output.")
         response = self.client.post(
@@ -139,7 +140,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertIn("allowance", job.error_message)
 
     def test_provider_spend_limit_pauses_job_with_safe_message(self):
-        from ..services.openai_client import LLMSpendLimitError
+        from ai.exceptions import LLMSpendLimitError
 
         self.ai_outputs["reference_answer"] = LLMSpendLimitError("Sensitive provider details")
         response = self.client.post(
@@ -324,7 +325,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(GradingResult.objects.count(), 1)
 
     def test_grading_failure_does_not_expose_provider_details(self):
-        from ..services import LLMGenerationError
+        from ai.exceptions import LLMGenerationError
 
         submission = self.prepare_grading()
         self.ai_outputs["answer_mapping"] = LLMGenerationError(
@@ -389,7 +390,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.ai_provider.assert_not_called()
 
     def test_grade_all_pauses_on_provider_spend_limit(self):
-        from ..services.openai_client import LLMSpendLimitError
+        from ai.exceptions import LLMSpendLimitError
 
         self.prepare_grading()
         self.ai_outputs["answer_mapping"] = LLMSpendLimitError("Sensitive provider details")
@@ -514,20 +515,20 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
 
 
 class QuestionGenerationServiceTests(TestCase):
-    @patch("apps.grading.services.generation.OpenAIChatService")
-    def test_one_request_includes_all_sections_even_with_a_focus_hint(self, parse):
+    def test_one_request_includes_all_sections_even_with_a_focus_hint(self):
         source = "1 Matrix notation\n[1.1] Given f(x).\n2 ∥w∥2\n42\n2 Clustering\n[2.1] Explain."
         assignment = SimpleNamespace(
             title="Quiz Q1", course_name="Math", raw_assignment_text=source, teacher=None
         )
-        parse = parse.return_value.parse
+        service = Mock()
+        parse = service.parse
         parse.return_value = GeneratedQuestionSetSchema(
             parts=[
                 {"text": "Given f(x).\n2 ∥w∥2\n42", "max_marks": 2, "source_label": "1.1"},
                 {"text": "Explain.", "source_label": "2.1"},
             ]
         )
-        result = generate_question_parts(assignment)
+        result = generate_question_parts(assignment, service=service)
         parse.assert_called_once()
         self.assertIn(source, parse.call_args.kwargs["user_prompt"])
         self.assertEqual([part.source_label for part in result.parts], ["1.1", "2.1"])
@@ -564,7 +565,7 @@ class QuestionGenerationServiceTests(TestCase):
             max_marks="3",
             display_order=1,
         )
-        second_question = QuestionPart.objects.create(
+        QuestionPart.objects.create(
             assignment=assignment,
             part_key="Q3",
             source_label="1.2",
@@ -575,7 +576,7 @@ class QuestionGenerationServiceTests(TestCase):
             display_order=2,
         )
 
-        shared_context = build_shared_context(second_question)
+        shared_context = live_parts(assignment)[-1].shared_context
 
         self.assertIn("Shared context 1", shared_context)
         self.assertIn("Consider the function f(x)", shared_context)

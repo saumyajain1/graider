@@ -1,10 +1,10 @@
 """One atomic usage reservation per actual request; saved responses survive worker death."""
 
+from ai.providers import OpenAIChatService
 from django.db import transaction
 from django.utils import timezone
 
 from apps.grading.models import LLMUsage
-from apps.grading.services.openai_client import OpenAIChatService
 from apps.grading.services.usage import finish_usage, reserve_usage
 
 from .models import ACTIVE_STATES, RETRYABLE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
@@ -113,6 +113,7 @@ class RecipeService:
             return kwargs["response_format"].model_validate(cached.output)
         config = self.step.job.input_snapshot["configuration"][operation]
         kwargs.update(
+            user=self.step.job.owner,
             model=config["model"],
             reasoning_effort=config["reasoning_effort"],
             accounting=AttemptAccounting(self.step, self.token),

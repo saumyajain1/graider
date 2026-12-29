@@ -13,6 +13,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+from ai.output_schemas import (
+    GeneratedQuestionGradeSchema,
+    GeneratedQuestionSetSchema,
+    GeneratedReferenceAnswerSchema,
+    GeneratedRubricSchema,
+    SubmissionAnswerMappingSchema,
+)
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -24,13 +31,6 @@ from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage, SubmissionAnswerPart
-from apps.grading.services.schemas import (
-    GeneratedQuestionGradeSchema,
-    GeneratedQuestionSetSchema,
-    GeneratedReferenceAnswerSchema,
-    GeneratedRubricSchema,
-    SubmissionAnswerMappingSchema,
-)
 from apps.grading.services.usage import reserve_usage
 from apps.grading.tests.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
 
@@ -428,7 +428,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             raise RuntimeError(str(request["messages"]) + "secret-signed-url")
 
         self.callback = reject
-        with self.assertLogs("apps.grading.services.openai_client", "WARNING") as logs:
+        with self.assertLogs("ai.providers", "WARNING") as logs:
             self.drain()
         job.refresh_from_db()
         public_output = str(logs.output) + str(JobDetailSerializer(job).data)

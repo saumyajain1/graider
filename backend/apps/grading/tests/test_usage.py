@@ -7,6 +7,12 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 import httpx
+from ai.exceptions import (
+    LLMConfigurationError,
+    LLMGenerationError,
+    LLMSpendLimitError,
+)
+from ai.providers import OpenAIChatService
 from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from openai import APITimeoutError, RateLimitError
@@ -16,12 +22,6 @@ from apps.accounts.models import User
 
 from ..models import LLMQuotaLock, LLMUsage
 from ..services import usage as usage_service
-from ..services.openai_client import (
-    LLMConfigurationError,
-    LLMGenerationError,
-    LLMSpendLimitError,
-    OpenAIChatService,
-)
 from ..services.usage import LLMQuotaExceeded, finish_usage, reserve_usage
 
 
@@ -52,10 +52,15 @@ class LLMUsageTests(TestCase):
         client = SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(parse=self.provider_parse))
         )
+        self.accounting = Mock(
+            reserve=reserve_usage,
+            finish=lambda usage, output=None, **kwargs: finish_usage(usage, **kwargs),
+        )
         self.service = OpenAIChatService(client=client)
 
     def make_request(self):
         return self.service.parse(
+            accounting=self.accounting,
             user=self.user,
             operation="reference_answer",
             model="gpt-5.4-mini",
@@ -100,6 +105,7 @@ class LLMUsageTests(TestCase):
                 ("submission_grading", "high"),
             ):
                 self.service.parse(
+                    accounting=self.accounting,
                     user=self.user,
                     operation=operation,
                     model="gpt-6-luna",
@@ -115,6 +121,7 @@ class LLMUsageTests(TestCase):
     def test_question_reasoning_can_be_lowered_via_environment(self):
         with patch.dict(os.environ, {"OPENAI_QUESTION_REASONING_EFFORT": "low"}):
             self.service.parse(
+                accounting=self.accounting,
                 user=self.user,
                 operation="question_generation",
                 model="gpt-6-luna",

@@ -1,15 +1,15 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from ai.output_schemas import (
+    GeneratedQuestionGradeSchema,
+    SubmissionAnswerMappingSchema,
+)
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
-from apps.grading.services.schemas import (
-    GeneratedQuestionGradeSchema,
-    SubmissionAnswerMappingSchema,
-)
 
 from ..engine import claim_next, run_claim
 from ..models import AIJob, JobState
@@ -44,7 +44,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             (f"/api/submissions/{self.submission.id}/grade", {}, "grade_submission"),
             (f"{assignment}/grade-all", {}, "grade_batch"),
         ]
-        with patch("apps.grading.services.openai_client.OpenAI") as provider:
+        with patch("ai.providers.OpenAI") as provider:
             for path, payload, operation in actions:
                 with self.subTest(operation=operation):
                     AIJob.objects.all().delete()
@@ -88,7 +88,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             f"/api/submissions/{self.submission.id}/grade",
             f"{assignment}/grade-all",
         ]
-        with patch("apps.grading.services.openai_client.OpenAI") as provider:
+        with patch("ai.providers.OpenAI") as provider:
             for path in paths:
                 response = self.client.post(path, {}, format="json")
                 self.assertEqual(response.status_code, 503, response.data)

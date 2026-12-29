@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from ai.exceptions import LLMGenerationError
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
@@ -8,7 +9,6 @@ from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
 from ..models import ReferenceAnswer, RubricCriterion
-from ..services.openai_client import LLMGenerationError
 from . import test_criterion_grading as criterion_tests
 
 

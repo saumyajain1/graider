@@ -1,5 +1,11 @@
 from decimal import Decimal
 
+from ai.output_schemas import (
+    GeneratedQuestionSetSchema,
+    GeneratedReferenceAnswerSchema,
+    GeneratedRubricSchema,
+)
+
 from apps.assignments.models import Assignment, QuestionPart
 from apps.assignments.serializers import build_part_key
 from apps.grading.models import (
@@ -10,11 +16,6 @@ from apps.grading.models import (
     SubmissionAnswerPart,
 )
 from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
-from apps.grading.services.schemas import (
-    GeneratedQuestionSetSchema,
-    GeneratedReferenceAnswerSchema,
-    GeneratedRubricSchema,
-)
 from apps.grading.services.submission_workflow import calculate_submission_total
 
 from .models import AIJob

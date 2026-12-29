@@ -3,6 +3,7 @@ from decimal import Decimal
 from io import StringIO
 from unittest.mock import patch
 
+from ai.exceptions import LLMGenerationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -21,7 +22,6 @@ from ..models import (
     SubmissionAnswerPart,
     SubmissionImport,
 )
-from ..services.openai_client import LLMGenerationError
 from . import test_criterion_grading as grading
 from .test_uploads import PRIVATE_TEST_STORAGE
 

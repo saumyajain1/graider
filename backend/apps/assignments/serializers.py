@@ -1,9 +1,5 @@
-from django.conf import settings
-from django.db import transaction
-from rest_framework import serializers
-
-from apps.grading.services.schemas import math_warning
-from apps.uploads import (
+from common.math_text import math_warning
+from common.uploads import (
     check_file_size,
     check_text_length,
     delete_name_after_commit,
@@ -11,6 +7,9 @@ from apps.uploads import (
     original_name,
     stored_upload,
 )
+from django.conf import settings
+from django.db import transaction
+from rest_framework import serializers
 
 from .models import Assignment, QuestionPart
 from .readiness import has_pending_approvals

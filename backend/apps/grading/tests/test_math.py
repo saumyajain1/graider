@@ -1,9 +1,9 @@
+from ai.output_schemas import GeneratedReferenceAnswerSchema, SubmissionAnswerMappingItemSchema
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from rest_framework.exceptions import ValidationError
 
 from ..serializers import MappedAnswerEditSerializer, SubmissionCreateSerializer
-from ..services.schemas import GeneratedReferenceAnswerSchema, SubmissionAnswerMappingItemSchema
 from ..services.submission_io import parse_submissions_csv
 
 

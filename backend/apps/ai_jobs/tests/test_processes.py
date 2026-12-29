@@ -12,14 +12,15 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
+from ai.output_schemas import GeneratedReferenceAnswerSchema
+from ai.providers import _estimate_tokens
 from django.conf import settings
 from django.db import connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
-from apps.grading.services.openai_client import OPERATION_OUTPUT_CAPS, _estimate_tokens
-from apps.grading.services.schemas import GeneratedReferenceAnswerSchema
+from config.ai_config import OPERATION_OUTPUT_CAPS
 
 from ..models import AIJob, AIJobStep
 from ..recipes import execute_recipe

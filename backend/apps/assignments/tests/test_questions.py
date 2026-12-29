@@ -487,7 +487,7 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         self.assertTrue(all(row["created_by_ai"] for row in rows))
 
     def test_question_generation_surfaces_llm_failures(self):
-        from apps.grading.services import LLMGenerationError
+        from ai.exceptions import LLMGenerationError
 
         assignment = Assignment.objects.create(
             teacher=self.user, title="Failure", raw_assignment_text="Explain osmosis."

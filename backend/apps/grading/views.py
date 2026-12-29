@@ -1,3 +1,10 @@
+from common.uploads import (
+    check_submission_capacity,
+    check_text_length,
+    original_name,
+    private_file_response,
+    stored_upload,
+)
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -21,13 +28,6 @@ from apps.ai_jobs.services import lock_coordinator, regrade_preview
 from apps.assignments.models import Assignment
 from apps.assignments.readiness import REVIEW_REQUIRED, has_pending_approvals
 from apps.assignments.services import extract_text_from_uploaded_file, is_supported_text_upload
-from apps.uploads import (
-    check_submission_capacity,
-    check_text_length,
-    original_name,
-    private_file_response,
-    stored_upload,
-)
 from config.schema import APIErrorSerializer, api_schema
 
 from .models import (

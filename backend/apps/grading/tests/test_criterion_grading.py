@@ -2,8 +2,10 @@ import csv
 import io
 from contextlib import nullcontext
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from ai.operations import grade_question_part
+from ai.output_schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
@@ -11,6 +13,7 @@ from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
+from apps.grading.services.freshness import live_parts
 
 from ..models import (
     GradingResult,
@@ -19,8 +22,6 @@ from ..models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from ..services.grading_pipeline import grade_question_part
-from ..services.schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
 from ..services.submission_workflow import build_rubric_text
 
 
@@ -109,15 +110,17 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         }
         return nullcontext()
 
-    @patch("apps.grading.services.grading_pipeline.OpenAIChatService")
-    def test_prompt_uses_saved_reference_and_every_rubric_criterion(self, service):
-        parse = service.return_value.parse
+    def test_prompt_uses_saved_reference_and_every_rubric_criterion(self):
+        service = Mock()
+        question = live_parts(self.assignment)[-1]
+        parse = service.parse
         parse.return_value = self.grade()
         grade_question_part(
-            self.question,
+            question,
             self.question.reference_answer.answer_text,
-            build_rubric_text(self.question),
+            build_rubric_text(question),
             self.submission.raw_response_text,
+            service=service,
         )
         prompt = parse.call_args.kwargs["user_prompt"]
         self.assertIn(self.question.reference_answer.answer_text, prompt)
@@ -128,7 +131,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.assertIn(f"{Decimal(str(criterion.max_points)):.2f} pts", prompt)
         self.assertIn("every supplied criterion_id", parse.call_args.kwargs["system_prompt"])
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_ai_breakdown_persists_and_drives_all_totals(self, grade):
         grade.return_value = self.grade()
         with self.mapping():
@@ -145,7 +148,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(rows[1]["max_points"], "3.00")
         self.assertIn("Mechanism", rows[1]["feedback"])
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_grade_warnings_follow_published_inputs_and_preserve_teacher_edits(self, grade):
         def warnings():
             return self.client.get(self.url).data["grading_results"][0]["stale_reasons"]
@@ -166,7 +169,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(warnings(), [])
         with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
             self.assertEqual(warnings(), ["Grading model changed"])
-        with patch("apps.ai_jobs.snapshots.PROMPT_VERSION", 999):
+        with patch("config.ai_config.PROMPT_VERSION", 999):
             self.assertEqual(warnings(), ["Grading prompt changed"])
         self.assignment.description = "Give credit for equivalent answers"
         self.assignment.save()
@@ -188,7 +191,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             result = self.client.get(self.url).data["grading_results"][0]
         self.assertEqual(result["stale_reasons"], [])
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_current_grade_round_trip_through_review_regrade_and_csv(self, grade):
         def check_saved(total, feedback):
             result = self.client.get(self.url).data["grading_results"][0]
@@ -272,7 +275,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         for path in [url, detail, self.url]:
             self.assertEqual(self.client.get(path).status_code, 404)
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_independent_counts_and_current_inputs_use_constant_query_count(self, grade):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
@@ -390,7 +393,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.data["grading_results"], [])
         self.assertFalse(GradingResult.objects.exists())
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_manual_review_needs_no_ai_and_totals_include_zero(self, grade):
         response = self.client.patch(self.url, self.review_payload(("0", "2.5")), format="json")
         self.assertEqual(response.status_code, 200, response.data)
@@ -458,7 +461,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         )
         self.assertFalse(GradingResult.objects.exists())
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_invalid_ai_breakdowns_do_not_replace_existing_results(self, grade):
         existing = GradingResult.objects.create(
             submission=self.submission,
@@ -495,7 +498,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.assertEqual(existing.feedback, "Keep existing feedback.")
             self.assertEqual(existing.criterion_results, [])
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_missing_answer_has_zero_and_feedback_for_every_criterion(self, grade):
         with self.mapping():
             self.ai_outputs["answer_mapping"]["answers"][0].update(
@@ -509,7 +512,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.assertIn("No answer", row["feedback"])
         grade.assert_not_called()
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_mapping_preserves_student_errors_through_grading(self, grade):
         source = "teh sum is 2 + 2 = 5\n-0.25 kg = 25 g"
         self.submission.raw_response_text = source
@@ -527,7 +530,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         )
         self.assertEqual(grade.call_args.args[3], source)
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_partial_work_reaches_grader_and_review_flags_clear_independently(self, grade):
         grade.return_value = self.grade()
         grade.return_value.needs_review = True
@@ -563,7 +566,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             200,
         )
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_unreadable_work_keeps_extraction_reason_with_existing_zero_policy(self, grade):
         with self.mapping():
             self.ai_outputs["answer_mapping"]["answers"][0].update(
@@ -579,7 +582,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertFalse(GradingResult.objects.get().needs_review)
         grade.assert_not_called()
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_invalid_mapping_rejected_before_scoring(self, grade):
         for kind in (
             "missing",
@@ -608,7 +611,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                 self.assertFalse(GradingResult.objects.exists())
                 grade.assert_not_called()
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_edit_replaces_answer_and_requires_current_version(self, grade):
         grade.return_value = self.grade()
         with self.mapping():
@@ -666,7 +669,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.client.get(listing).data[0]["stale_count"], 0)
         self.assertEqual(GradingResult.objects.get().score, Decimal("5.00"))
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_clearing_mapped_work_stays_empty_across_whole_regrade(self, grade):
         grade.return_value = self.grade()
         with self.mapping():
@@ -697,7 +700,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(response.data["grading_results"][0]["criterion_results"], [])
         self.assertEqual(len(response.data["questions"][0]["criteria"]), 2)
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_explicit_regrading_replaces_teacher_marks(self, grade):
         grade.return_value = self.grade()
         with self.mapping():
@@ -712,7 +715,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(Decimal(result.criterion_results[0]["score"]), 2)
         self.assertNotEqual(result.criterion_results[0]["feedback"], "Reviewed Definition.")
 
-    @patch("apps.grading.services.grading_pipeline.grade_question_part")
+    @patch("ai.operations.grade_question_part")
     def test_clearing_a_criterion_does_not_export_ai_score_as_final_total(self, grade):
         grade.return_value = self.grade()
         with self.mapping():

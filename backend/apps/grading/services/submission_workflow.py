@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from ai.exceptions import LLMGenerationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -7,7 +8,6 @@ from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED, assignment_readiness, has_pending_approvals
 
 from ..models import ReferenceAnswer, StudentSubmission
-from .openai_client import LLMGenerationError
 
 
 class SubmissionNotReadyError(ValueError):
@@ -27,7 +27,7 @@ def question_queryset_for_assignment(assignment):
 def build_rubric_text(question_part):
     return "\n".join(
         f"- criterion_id={criterion.id}: {criterion.title} ({criterion.max_points} pts): {criterion.description}"
-        for criterion in question_part.rubric_criteria.all()
+        for criterion in question_part.criteria
     )
 
 
@@ -60,7 +60,7 @@ def criterion_snapshots(question):
             "score": None,
             "feedback": "",
         }
-        for criterion in question.rubric_criteria.all()
+        for criterion in question.criteria
     ]
 
 

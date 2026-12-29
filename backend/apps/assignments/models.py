@@ -1,7 +1,6 @@
+from common.uploads import object_key
 from django.conf import settings
 from django.db import models
-
-from apps.uploads import object_key
 
 
 def assignment_source_upload_to(instance, filename):

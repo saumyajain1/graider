@@ -131,6 +131,6 @@ def install():
 
     openai.OpenAI = factory
     # The subprocess helper initializes Django before installing the transport.
-    from apps.grading.services import openai_client
+    from ai import providers as openai_client
 
     openai_client.OpenAI = factory

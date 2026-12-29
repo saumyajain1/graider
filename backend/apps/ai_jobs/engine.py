@@ -1,6 +1,14 @@
 import uuid
 from datetime import timedelta
 
+from ai.exceptions import (
+    LLMConfigurationError,
+    LLMGenerationError,
+    LLMSpendLimitError,
+    LLMTransientError,
+    PDFInputError,
+    public_llm_error,
+)
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.db import transaction
@@ -9,15 +17,8 @@ from django.utils import timezone
 from pydantic import ValidationError as SchemaValidationError
 
 from apps.grading.models import LLMUsage
-from apps.grading.services.openai_client import (
-    LLMConfigurationError,
-    LLMGenerationError,
-    LLMSpendLimitError,
-    LLMTransientError,
-    PDFInputError,
-    public_llm_error,
-)
 from apps.grading.services.usage import LLMQuotaExceeded, finish_usage
+from config.ai_config import PROMPT_VERSION
 from config.ai_metrics import metric
 
 from .accounting import ClaimLost, RecipeService, assert_claim
@@ -25,7 +26,7 @@ from .models import ACTIVE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .publication import inputs_match, lock_inputs, publish
 from .recipes import execute_recipe
 from .services import clear_job_content, lock_coordinator
-from .snapshots import PROMPT_VERSION, SNAPSHOT_VERSION, output_schema_version
+from .snapshots import SNAPSHOT_VERSION, output_schema_version
 
 
 def supported(job):

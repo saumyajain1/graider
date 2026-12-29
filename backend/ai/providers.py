@@ -4,33 +4,24 @@ import logging
 import os
 from io import BytesIO
 
+from common.uploads import inspect_pdf
 from django.conf import settings
 from django.core.files.storage import default_storage
 from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
 
-from apps.assignments.services import inspect_pdf
+from config.ai_config import OPERATION_OUTPUT_CAPS, get_reasoning_effort
 from config.ai_metrics import provider_timing
 
-from ..models import LLMUsage
-from .usage import finish_usage, reserve_usage
+from .exceptions import (
+    LLMConfigurationError,
+    LLMGenerationError,
+    LLMSpendLimitError,
+    LLMTransientError,
+    PDFInputError,
+)
 
 logger = logging.getLogger(__name__)
 
-OPERATION_OUTPUT_CAPS = {
-    "question_generation": 8192,
-    "reference_answer": 3072,
-    "rubric_generation": 3072,
-    "answer_mapping": 3072,
-    "submission_grading": 2048,
-}
-OPERATION_REASONING_SETTINGS = {
-    "question_generation": ("OPENAI_QUESTION_REASONING_EFFORT", "medium"),
-    "reference_answer": ("OPENAI_REFERENCE_REASONING_EFFORT", "medium"),
-    "rubric_generation": ("OPENAI_RUBRIC_REASONING_EFFORT", "medium"),
-    "answer_mapping": ("OPENAI_MAPPING_REASONING_EFFORT", "low"),
-    "submission_grading": ("OPENAI_GRADING_REASONING_EFFORT", "medium"),
-}
-VALID_REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 SPEND_LIMIT_CODES = {
     "project_spend_limit_exceeded",
     "organization_spend_limit_exceeded",
@@ -39,53 +30,11 @@ SPEND_LIMIT_CODES = {
 }
 
 
-class LLMConfigurationError(Exception):
-    pass
-
-
-class LLMGenerationError(Exception):
-    pass
-
-
-class PDFInputError(LLMGenerationError):
-    pass
-
-
-class LLMTransientError(LLMGenerationError):
-    pass
-
-
-class LLMSpendLimitError(LLMGenerationError):
-    pass
-
-
-def public_llm_error(exc):
-    if isinstance(exc, PDFInputError):
-        return "Cannot read the saved PDF. Upload a valid, unlocked PDF again or paste the text."
-    if isinstance(exc, LLMSpendLimitError):
-        return (
-            "AI is unavailable because its spending limit has been reached. Please try again later."
-        )
-    if isinstance(exc, LLMConfigurationError):
-        return "AI is temporarily unavailable. Please try again later."
-    return "AI request failed. Please try again."
-
-
 def get_float_env(name, default):
     try:
         return float(os.getenv(name, default))
     except ValueError:
         return default
-
-
-def get_reasoning_effort(operation):
-    name, default = OPERATION_REASONING_SETTINGS[operation]
-    value = os.getenv(name, default).strip().lower()
-    if value not in VALID_REASONING_EFFORTS:
-        raise LLMConfigurationError(
-            f"{name} must be one of: {', '.join(sorted(VALID_REASONING_EFFORTS))}."
-        )
-    return value
 
 
 def _provider_error_code(exc):
@@ -180,7 +129,7 @@ class OpenAIChatService:
         system_prompt,
         user_prompt,
         reasoning_effort=None,
-        accounting=None,
+        accounting,
         pdf_key=None,
     ):
         if operation not in OPERATION_OUTPUT_CAPS:
@@ -195,8 +144,8 @@ class OpenAIChatService:
         pdf_tokens = 0
         if pdf_key:
             content, pdf_tokens = pdf_content(pdf_key, operation, user_prompt)
-        reserve = accounting.reserve if accounting else reserve_usage
-        finish = accounting.finish if accounting else finish_usage
+        reserve = accounting.reserve
+        finish = accounting.finish
         usage_row = reserve(
             user=user,
             operation=operation,
@@ -222,7 +171,7 @@ class OpenAIChatService:
             uncertain = isinstance(exc, (APIConnectionError, InternalServerError))
             finish(
                 usage_row,
-                status=LLMUsage.Status.UNCERTAIN if uncertain else LLMUsage.Status.FAILED,
+                status="uncertain" if uncertain else "failed",
                 request_id=getattr(exc, "request_id", None),
             )
             if _provider_error_code(exc) in SPEND_LIMIT_CODES:
@@ -233,11 +182,8 @@ class OpenAIChatService:
                 "Provider rejected the PDF request." if pdf_key else str(exc)
             ) from None
         except Exception as exc:
-            finish(usage_row, status=LLMUsage.Status.UNCERTAIN)
-            if accounting or pdf_key:
-                logger.warning("Unexpected background AI request failure (%s).", type(exc).__name__)
-            else:
-                logger.exception("Unexpected AI request failure")
+            finish(usage_row, status="uncertain")
+            logger.warning("Unexpected background AI request failure (%s).", type(exc).__name__)
             raise LLMGenerationError("Unexpected AI request failure.") from exc
 
         provider_usage = getattr(completion, "usage", None)
@@ -257,22 +203,10 @@ class OpenAIChatService:
 
         finish(
             usage_row,
-            **(
-                {
-                    "output": parsed.model_dump(mode="json")
-                    if parsed is not None and not refusal
-                    else {}
-                }
-                if accounting
-                else {}
-            ),
-            status=(
-                LLMUsage.Status.SUCCEEDED
-                if parsed is not None and not refusal
-                else LLMUsage.Status.FAILED
-            )
+            output=parsed.model_dump(mode="json") if parsed is not None and not refusal else {},
+            status=("succeeded" if parsed is not None and not refusal else "failed")
             if metered
-            else LLMUsage.Status.UNMETERED,
+            else "unmetered",
             input_tokens=input_tokens if metered else 0,
             output_tokens=output_tokens if metered else 0,
             total_tokens=total_tokens if metered else 0,

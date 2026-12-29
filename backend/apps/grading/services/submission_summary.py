@@ -3,24 +3,7 @@
 from django.db.models import Count, Q
 
 from ..models import GradingResult
-
-
-def current_inputs(assignment):
-    from apps.ai_jobs import snapshots
-    from apps.ai_jobs.recipes import FrozenRows, grade_fingerprints
-
-    configuration = snapshots.ai_configuration()["submission_grading"]
-    parts = FrozenRows(
-        assignment.question_parts.select_related("reference_answer").prefetch_related(
-            "rubric_criteria"
-        )
-    )
-    for part in parts:
-        if part.part_type == part.PartType.QUESTION:
-            yield (
-                part.pk,
-                grade_fingerprints(part, configuration, snapshots.PROMPT_VERSION, parts=parts),
-            )
+from .freshness import current_inputs
 
 
 def current_grades(assignment):

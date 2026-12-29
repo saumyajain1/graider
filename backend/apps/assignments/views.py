@@ -1,3 +1,4 @@
+from common.uploads import delete_upload_after_commit, private_file_response
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -13,7 +14,6 @@ from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
 from apps.ai_jobs.services import lock_coordinator
 from apps.grading.services import saved_work
-from apps.uploads import delete_upload_after_commit, private_file_response
 from config.schema import api_schema
 
 from .models import Assignment, QuestionPart

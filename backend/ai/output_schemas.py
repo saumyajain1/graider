@@ -1,32 +1,8 @@
-import re
 from decimal import Decimal
 from typing import ClassVar, Literal
 
+from common.math_text import MATH_WARNING, math_warning
 from pydantic import BaseModel, Field, field_validator, model_validator
-
-MATH_INSTRUCTIONS = (
-    r" Use plain text for ordinary arithmetic. Use LaTeX for stacked fractions, roots "
-    r"and multi-line derivations. Use balanced \( ... \) inline and \[ ... \] for display "
-    r"math, never dollar delimiters. When mapping student work, preserve mistakes, "
-    r"formula order and line breaks. Flag ambiguous symbols in extraction_reason "
-    r"and keep readable work even when notation is malformed."
-)
-
-MATH_WARNING = "Check unmatched math delimiters in the saved text."
-
-
-def math_warning(text):
-    closing = None
-    for token in re.findall(r"\\(?:\\|[()[\]])", text):
-        if token == r"\\":
-            continue
-        if closing and token == closing:
-            closing = None
-        elif not closing and token in (r"\(", r"\["):
-            closing = r"\)" if token == r"\(" else r"\]"
-        else:
-            return MATH_WARNING
-    return MATH_WARNING if closing else ""
 
 
 class GeneratedQuestionPartSchema(BaseModel):

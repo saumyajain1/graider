@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import content_disposition_header
+from pypdf import PdfReader
 from rest_framework.exceptions import APIException
 
 logger = logging.getLogger(__name__)
@@ -101,3 +102,12 @@ def private_file_response(field_file, filename):
 
 def file_api_url(name, **kwargs):
     return reverse(name, kwargs=kwargs)
+
+
+def inspect_pdf(stream):
+    reader = PdfReader(stream, strict=True)
+    if reader.is_encrypted or not reader.pages:
+        raise ValueError("Encrypted or empty PDF")
+    if len(reader.pages) > settings.GRAIDER_MAX_PDF_PAGES:
+        raise UploadTooLarge(f"PDF exceeds the {settings.GRAIDER_MAX_PDF_PAGES}-page limit.")
+    return reader
