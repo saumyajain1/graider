@@ -112,6 +112,7 @@ export function createQuestion(
 export function updateQuestion(
   questionId: number,
   payload: {
+    approve_version?: string
     source_label?: string
     parent_key?: string
     text: string

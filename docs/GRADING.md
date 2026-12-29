@@ -19,12 +19,16 @@ flowchart LR
 ### Prepare the marking guide
 
 1. Paste assignment text, upload TXT or PDF, or add questions by hand. Saved text takes priority. **Extract from PDF** sends the entire private document to OpenAI, including page images and handwritten notes. Replacing a file or editing the source does not regenerate questions automatically.
-2. Compare the extraction with the downloaded original. Check the extracted order, shared context, labels and marks. Context is unscored. Check the reason beside each uncertain item against the original. Save corrections, supply missing positive marks and **approve each flagged item** even if it looks right. Pending approval blocks later steps, including grading and student review. If the version changed, reload and check it again.
+2. Compare the extraction with the downloaded original. Check the extracted order, shared context, labels and marks. Context is unscored. Check the reason beside each uncertain item against the original. Save corrections, supply missing positive marks and **approve each flagged item** even if it looks right. Pending approval blocks later steps, including grading and student review. If the version changed, reload and check it again. When a flagged item has all required marks, **Save and approve** confirms your changes in one action. Use the approval button for an unchanged draft.
 3. Write or generate reference answers and criteria. By default, reference generation fills gaps. Confirm before replacing saved answers. For AI grading, each scored question needs a reference and a rubric with positive allocations adding up to its maximum.
 
 **Editing math.** Choose Edit or Edit answer. Hover over ∑, focus it with the keyboard or tap it for examples. Escape closes the help. Select text and try Inline, Display, Fraction or Root. Type `\(x^2\)` within a sentence or `\[\frac{1}{2}\]` for a separate line. An opening math delimiter starts a live preview. Plain prose and dollar amounts stay plain. Check highlighted source if a formula fails. Fix unmatched delimiters before saving. A rendered formula can still be mathematically wrong. Done closes the editor. Use the surrounding Save action to persist the change. Cancel restores the value from when editing began.
 
 Save and continue saves valid drafts before navigation. Follow the unsaved-work prompt to save, discard or stay. Drafts held in memory cannot survive a browser restart.
+
+### Rubric shortcuts
+
+A criterion needs a description and a positive point value. Leave its name empty when the description is sufficient. Names and descriptions can be edited in place. Click into a description or feedback box to access formula shortcuts. The class table labels unclear student answers **Extraction issues** and scores needing attention **Grading issues**.
 
 ### Find student work
 
@@ -52,6 +56,8 @@ A question can count in all three columns. Shared grading instructions or a mode
 If you correct a mapped answer after marking, the existing grade shows **Stale · Answer changed**. The class list counts that question once as stale. Saving the correction keeps the marks and feedback, adds no grading flag and makes no AI call. You can still finalize and export.
 
 ### Save, regrade and export
+
+On a finalized submission choose **Review / reopen**, then **Reopen for review**. This keeps scores and feedback, clears the completion date and lets you edit answers or regrade. Finalize again after checking the result.
 
 - **Save answer** replaces the mapped text for that question. The original upload remains available. Marks stay as saved until you edit them or regrade. Resolve missing mappings before requesting a regrade.
 - **Save review changes** replaces edited scores and feedback without an AI call. Zero stays zero. Feedback cleared by the teacher stays empty. A missing score leaves the total incomplete. Saving feedback alone keeps existing marks. Use the same review page to enter marks manually without paying for an AI call.

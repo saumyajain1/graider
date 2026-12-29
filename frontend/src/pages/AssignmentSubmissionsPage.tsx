@@ -691,8 +691,7 @@ export function AssignmentSubmissionsPage() {
                       !gradingReady ||
                       gradeMutation.isPending ||
                       gradeAllMutation.isPending ||
-                      submission.grading_status === 'grading' ||
-                      submission.grading_status === 'finalized'
+                      submission.grading_status === 'grading'
                     }
                     onClick={() => {
                       if (

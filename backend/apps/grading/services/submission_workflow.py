@@ -105,9 +105,7 @@ def validate_submission_ready_for_grading(submission):
         criteria = list(question.rubric_criteria.all())
         if criteria and (
             any(
-                criterion.max_points <= 0
-                or not criterion.title.strip()
-                or not criterion.description.strip()
+                criterion.max_points <= 0 or not criterion.description.strip()
                 for criterion in criteria
             )
             or sum(criterion.max_points for criterion in criteria) != question.max_marks

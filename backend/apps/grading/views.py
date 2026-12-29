@@ -693,6 +693,25 @@ class GradingResultDetailView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
+    post=api_schema(
+        request=None, response=StudentSubmissionSerializer, errors={409: APIErrorSerializer}
+    )
+)
+class SubmissionReopenView(TeacherScopedArtifactView):
+    @transaction.atomic
+    def post(self, request, submission_id):
+        lock_coordinator()
+        owned = self.get_submission(submission_id)
+        student = StudentSubmission.objects.select_for_update().get(pk=owned.pk)
+        if student.grading_status != StudentSubmission.GradingStatus.FINALIZED:
+            return Response({"detail": "Only finalized submissions can be reopened."}, status=409)
+        student.grading_status = StudentSubmission.GradingStatus.REVIEWED
+        student.finalized_at = None
+        student.save(update_fields=("grading_status", "finalized_at", "updated_at"))
+        return Response(StudentSubmissionSerializer(student).data)
+
+
+@extend_schema_view(
     post=api_schema(response=StudentSubmissionSerializer, errors={409: APIErrorSerializer}),
 )
 class SubmissionFinalizeView(TeacherScopedArtifactView):

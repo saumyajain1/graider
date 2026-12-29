@@ -20,6 +20,7 @@ from .views import (
     SubmissionImportFileView,
     SubmissionImportListView,
     SubmissionListCreateView,
+    SubmissionReopenView,
     SubmissionResponseFileView,
 )
 
@@ -113,6 +114,11 @@ urlpatterns = [
         "grading-results/<int:grading_result_id>",
         GradingResultDetailView.as_view(),
         name="grading-result-detail",
+    ),
+    path(
+        "submissions/<int:submission_id>/reopen",
+        SubmissionReopenView.as_view(),
+        name="submission-reopen",
     ),
     path(
         "submissions/<int:submission_id>/finalize",
