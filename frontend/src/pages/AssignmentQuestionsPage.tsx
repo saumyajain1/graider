@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { MathField } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -267,13 +268,13 @@ export function AssignmentQuestionsPage() {
   })
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const questionsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'questions'],
+    queryKey: keys.assignment(assignmentId, 'questions'),
     queryFn: () => listQuestions(assignmentId!),
     enabled: Boolean(assignmentId),
   })
@@ -283,9 +284,7 @@ export function AssignmentQuestionsPage() {
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'questions'] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
       setNewQuestion({
         source_label: '',
         parent_key: '',
@@ -302,7 +301,7 @@ export function AssignmentQuestionsPage() {
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
     },
   })
 
@@ -311,7 +310,7 @@ export function AssignmentQuestionsPage() {
     onMutate: () => setErrorMessage(null),
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
     },
   })
 
@@ -320,9 +319,7 @@ export function AssignmentQuestionsPage() {
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'questions'] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
     },
   })
 
@@ -331,7 +328,7 @@ export function AssignmentQuestionsPage() {
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
     onMutate: () => setErrorMessage(null),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'questions'] })
+      await queryClient.invalidateQueries({ queryKey: keys.assignment(assignmentId, 'questions') })
     },
   })
 

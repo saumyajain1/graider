@@ -233,11 +233,11 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
                 input_fingerprint="unused",
                 request_fingerprint="unused",
             )
-        response = self.client.get("/api/ai/jobs/?active_only=true")
+        response = self.client.get("/api/ai/jobs?active_only=true")
         self.assertEqual(response.status_code, 200)
         self.assertEqual([row["id"] for row in response.data["results"]], [str(paused.id)])
         self.client.force_authenticate(self.other)
-        self.assertEqual(self.client.get("/api/ai/jobs/?active_only=true").data["results"], [])
+        self.assertEqual(self.client.get("/api/ai/jobs?active_only=true").data["results"], [])
 
     def test_session_admission_still_requires_csrf(self):
         client = APIClient(enforce_csrf_checks=True)
@@ -323,7 +323,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         result = self.client.get(f"/api/submissions/{self.submission.id}").data
         self.assertEqual(len(result["grading_results"][0]["criterion_results"]), 2)
         self.assertNotEqual(
-            self.client.get(f"/api/ai/jobs/{response.data['id']}/").data["state"], "succeeded"
+            self.client.get(f"/api/ai/jobs/{response.data['id']}").data["state"], "succeeded"
         )
 
 

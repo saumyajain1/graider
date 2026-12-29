@@ -482,7 +482,7 @@ def main():
                     heartbeat_started = time.monotonic()
                     assert client.get("/health/").status_code == 200
                     health_latencies.append(time.monotonic() - heartbeat_started)
-                    progress = request("GET", f"/api/ai/jobs/{parent_id}/")
+                    progress = request("GET", f"/api/ai/jobs/{parent_id}")
                     assert progress.status_code == 200, progress.text
                     children = progress.json()["children"]
                     parent_state = progress.json()["state"]
@@ -540,7 +540,7 @@ def main():
                 raise AssertionError("10x10 workload exceeded the 900-second target.")
             if args.quiet_observation:
                 # Confirm normal owned API visibility after the recorded grading interval.
-                assert request("GET", f"/api/ai/jobs/{parent_id}/").json()["state"] == "succeeded"
+                assert request("GET", f"/api/ai/jobs/{parent_id}").json()["state"] == "succeeded"
                 detail = request("GET", f"/api/submissions/{completed[0]['id']}").json()
                 assert len(detail["grading_results"]) == 10
             report.update(
@@ -647,7 +647,7 @@ def main():
                 docker("restart", "--time", "25", container)
                 ready()
                 report["restart_web_ready_seconds"] = round(time.monotonic() - restart, 2)
-                restored = request("GET", f"/api/ai/jobs/{parent_id}/")
+                restored = request("GET", f"/api/ai/jobs/{parent_id}")
                 assert restored.status_code == 200 and restored.json()["state"] == "succeeded"
                 assert GradingResult.objects.count() == 100
                 assert (

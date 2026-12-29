@@ -51,7 +51,15 @@ class TeacherScopedView(APIView):
         )
 
 
-@extend_schema_view(get=api_schema(response=UploadLimitsSerializer))
+@extend_schema_view(
+    get=api_schema(
+        method="get",
+        operation_id="upload_limits",
+        tag="Assignments",
+        summary="Read assignment and student upload limits in bytes",
+        response=UploadLimitsSerializer,
+    )
+)
 class UploadLimitsView(TeacherScopedView):
     def get(self, request):
         return Response(
@@ -63,8 +71,22 @@ class UploadLimitsView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=AssignmentSummarySerializer(many=True)),
-    post=api_schema(request=AssignmentSerializer, response=AssignmentSerializer, code=201),
+    get=api_schema(
+        method="get",
+        operation_id="list_assignments",
+        tag="Assignments",
+        summary="List dashboard summaries without source text",
+        response=AssignmentSummarySerializer(many=True),
+    ),
+    post=api_schema(
+        method="post",
+        operation_id="create_assignment",
+        tag="Assignments",
+        summary="Create an assignment from text or a private file",
+        request=AssignmentSerializer,
+        response=AssignmentSerializer,
+        code=201,
+    ),
 )
 class AssignmentListCreateView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -107,9 +129,28 @@ class AssignmentListCreateView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=AssignmentSerializer),
-    patch=api_schema(request=AssignmentSerializer, response=AssignmentSerializer),
-    delete=api_schema(code=204),
+    get=api_schema(
+        method="get",
+        operation_id="get_assignment",
+        tag="Assignments",
+        summary="Read source details and grading readiness",
+        response=AssignmentSerializer,
+    ),
+    patch=api_schema(
+        method="patch",
+        operation_id="edit_assignment",
+        tag="Assignments",
+        summary="Edit assignment instructions or replace the source",
+        request=AssignmentSerializer,
+        response=AssignmentSerializer,
+    ),
+    delete=api_schema(
+        method="delete",
+        operation_id="delete_assignment",
+        tag="Assignments",
+        summary="Delete the assignment, work, jobs and uploads",
+        code=204,
+    ),
 )
 class AssignmentDetailView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -149,10 +190,14 @@ class AssignmentDetailView(TeacherScopedView):
 
 @extend_schema_view(
     get=api_schema(
+        method="get",
+        operation_id="download_assignment",
+        tag="Assignments",
+        summary="Download the original assignment file",
         response={
             (200, "application/pdf"): OpenApiTypes.BINARY,
             (200, "text/plain"): OpenApiTypes.BINARY,
-        }
+        },
     ),
 )
 class AssignmentSourceFileView(TeacherScopedView):
@@ -165,8 +210,22 @@ class AssignmentSourceFileView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=QuestionPartSerializer(many=True)),
-    post=api_schema(request=QuestionPartSerializer, response=QuestionPartSerializer, code=201),
+    get=api_schema(
+        method="get",
+        operation_id="list_questions",
+        tag="Questions",
+        summary="Read ordered questions and shared context",
+        response=QuestionPartSerializer(many=True),
+    ),
+    post=api_schema(
+        method="post",
+        operation_id="create_question",
+        tag="Questions",
+        summary="Append a question or shared context",
+        request=QuestionPartSerializer,
+        response=QuestionPartSerializer,
+        code=201,
+    ),
 )
 class QuestionListCreateView(TeacherScopedView):
     parser_classes = [JSONParser]
@@ -192,6 +251,10 @@ class QuestionListCreateView(TeacherScopedView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="extract_questions",
+        tag="Questions",
+        summary="Queue extraction of editable question drafts",
         request=QuestionGenerateSerializer,
         protects_work=True,
         response=JobDetailSerializer,
@@ -214,9 +277,22 @@ class QuestionGenerateView(TeacherScopedView):
 
 @extend_schema_view(
     patch=api_schema(
-        request=QuestionPartSerializer, response=QuestionPartSerializer, protects_work=True
+        method="patch",
+        operation_id="edit_question",
+        tag="Questions",
+        summary="Save edits or approve the displayed version with approve_version",
+        request=QuestionPartSerializer,
+        response=QuestionPartSerializer,
+        protects_work=True,
     ),
-    delete=api_schema(code=204, protects_work=True),
+    delete=api_schema(
+        method="delete",
+        operation_id="delete_question",
+        tag="Questions",
+        summary="Remove a part and its dependent work",
+        code=204,
+        protects_work=True,
+    ),
 )
 class QuestionDetailView(TeacherScopedView):
     parser_classes = [JSONParser]
@@ -252,7 +328,14 @@ class QuestionDetailView(TeacherScopedView):
 
 
 @extend_schema_view(
-    post=api_schema(request=QuestionReorderSerializer, response=QuestionPartSerializer(many=True)),
+    post=api_schema(
+        method="post",
+        operation_id="reorder_questions",
+        tag="Questions",
+        summary="Reorder every current part in one transaction",
+        request=QuestionReorderSerializer,
+        response=QuestionPartSerializer(many=True),
+    ),
 )
 class QuestionReorderView(TeacherScopedView):
     parser_classes = [JSONParser]
@@ -287,7 +370,14 @@ class QuestionReorderView(TeacherScopedView):
 
 
 @extend_schema_view(
-    post=api_schema(request=SourcePreviewSerializer, response=SourcePreviewResponseSerializer)
+    post=api_schema(
+        method="post",
+        operation_id="preview_source",
+        tag="Assignments",
+        summary="Validate a replacement file without saving it",
+        request=SourcePreviewSerializer,
+        response=SourcePreviewResponseSerializer,
+    )
 )
 class AssignmentSourcePreviewView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser]

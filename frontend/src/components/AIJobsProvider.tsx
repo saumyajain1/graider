@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useEffect, useRef, type PropsWithChildren } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
@@ -12,7 +13,7 @@ export function AIJobsProvider({ userId, children }: PropsWithChildren<{ userId:
   const client = useQueryClient()
   const { hasChanges, isSaving, isDirty } = useWorkflowDrafts()
   const location = useLocation()
-  const queryKey = ['aiJobs', userId]
+  const queryKey = keys.jobs(userId)
   useEffect(() => {
     setAIActionOwner(userId)
   }, [userId])
@@ -34,11 +35,11 @@ export function AIJobsProvider({ userId, children }: PropsWithChildren<{ userId:
   const seen = useRef(new Set<string>())
   const waiting = useRef(new Map<string, AIJob>())
   useEffect(() => {
-    void client.invalidateQueries({ queryKey: ['aiJobs', userId] })
+    void client.invalidateQueries({ queryKey: keys.jobs(userId) })
   }, [location.pathname, userId, client])
   useEffect(() => {
     if (query.error instanceof ApiError && [401, 403].includes(query.error.status)) {
-      void client.invalidateQueries({ queryKey: ['auth', 'me'] })
+      void client.invalidateQueries({ queryKey: keys.session })
     }
   }, [query.error, client])
   useEffect(() => {
@@ -50,18 +51,18 @@ export function AIJobsProvider({ userId, children }: PropsWithChildren<{ userId:
       seen.current.add(job.id)
       waiting.current.set(job.id, job)
       // Roster and dashboard updates never replace editor drafts.
-      void client.invalidateQueries({ queryKey: ['assignments'], exact: true })
+      void client.invalidateQueries({ queryKey: keys.dashboard, exact: true })
       void client.invalidateQueries({
-        queryKey: ['assignments', String(job.assignment_id), 'submissions'],
+        queryKey: keys.assignment(String(job.assignment_id), 'submissions'),
         exact: true,
       })
     }
     if (isDirty() || isSaving) return
     for (const job of waiting.current.values()) {
-      void client.invalidateQueries({ queryKey: ['assignments', String(job.assignment_id)] })
+      void client.invalidateQueries({ queryKey: keys.assignment(String(job.assignment_id)) })
       if (job.submission_id)
         void client.invalidateQueries({
-          queryKey: ['submissions', String(job.submission_id), 'grading'],
+          queryKey: keys.review(String(job.submission_id)),
         })
     }
     waiting.current.clear()

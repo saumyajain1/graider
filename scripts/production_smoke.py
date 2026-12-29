@@ -227,9 +227,7 @@ def main():
                         cookies = "; ".join(
                             f"{key}={value}" for key, value in client.cookies.items()
                         )
-                        response = client.get(
-                            f"/api/ai/jobs/{job_id}/", headers={"Cookie": cookies}
-                        )
+                        response = client.get(f"/api/ai/jobs/{job_id}", headers={"Cookie": cookies})
                         assert response.status_code == 200, response.text
                         return response.json()
 

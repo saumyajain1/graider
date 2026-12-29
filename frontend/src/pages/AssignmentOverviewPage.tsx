@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -31,7 +32,7 @@ export function AssignmentOverviewPage() {
   })
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
@@ -91,15 +92,15 @@ export function AssignmentOverviewPage() {
         raw_assignment_text: assignment.raw_assignment_text,
         source_file: null,
       })
-      queryClient.setQueryData(['assignments', assignmentId], assignment)
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      queryClient.setQueryData(keys.assignment(assignmentId), assignment)
+      await refreshWorkspace(queryClient, assignmentId)
     },
   })
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteAssignment(assignmentId!),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
       navigate('/', { replace: true })
     },
   })

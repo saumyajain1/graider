@@ -29,3 +29,9 @@ def spa_index(request):
     response = FileResponse(index_path.open("rb"), content_type="text/html; charset=utf-8")
     response["Cache-Control"] = "no-store"
     return response
+
+
+def missing_api(request):
+    return JsonResponse(
+        {"detail": "Unknown API route. Refresh the page before trying again."}, status=404
+    )

@@ -737,7 +737,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         token = client.cookies["csrftoken"].value
         with patch("apps.ai_jobs.views.notify_worker", return_value=True):
             response = client.post(
-                f"/api/ai/jobs/{job.id}/retry/", {}, format="json", HTTP_X_CSRFTOKEN=token
+                f"/api/ai/jobs/{job.id}/retry", {}, format="json", HTTP_X_CSRFTOKEN=token
             )
         self.assertEqual(response.status_code, 202)
 

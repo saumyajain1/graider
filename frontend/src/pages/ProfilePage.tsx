@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -32,7 +33,7 @@ export function ProfilePage() {
     setName(user?.full_name ?? '')
   }, [user?.full_name])
   const success = (current: CurrentUser, text: string) => {
-    queryClient.setQueryData(['auth', 'me'], current)
+    queryClient.setQueryData(keys.session, current)
     setMessage(text)
     setError(null)
   }

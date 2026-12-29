@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -116,13 +117,13 @@ export function AssignmentReferenceAnswersPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const answersQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'reference-answers'],
+    queryKey: keys.assignment(assignmentId, 'reference-answers'),
     queryFn: () => listReferenceAnswers(assignmentId!),
     enabled: Boolean(assignmentId),
   })
@@ -133,11 +134,7 @@ export function AssignmentReferenceAnswersPage() {
     },
     onSuccess: async () => {
       setErrorMessage(null)
-      await queryClient.invalidateQueries({
-        queryKey: ['assignments', assignmentId, 'reference-answers'],
-      })
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
     },
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
   })

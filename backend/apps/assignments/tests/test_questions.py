@@ -503,4 +503,4 @@ class AssignmentApiTests(JobExecutionMixin, APITestCase):
         job = AIJob.objects.get(id=response.data["id"])
         self.assertEqual(job.state, "failed")
         self.assertEqual(job.error_message, "AI request failed. Please try again.")
-        self.assertNotIn("Private", str(self.client.get(f"/api/ai/jobs/{job.id}/").data))
+        self.assertNotIn("Private", str(self.client.get(f"/api/ai/jobs/{job.id}").data))

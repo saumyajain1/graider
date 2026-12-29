@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -13,7 +14,7 @@ import { ApiError } from '../api/client'
 
 export function useCurrentUser() {
   const query = useQuery({
-    queryKey: ['auth', 'me'],
+    queryKey: keys.session,
     queryFn: fetchCurrentUser,
   })
 
@@ -35,7 +36,7 @@ export function useLogin() {
     mutationFn: (payload: AuthPayload) => login(payload),
     onSuccess: (user) => {
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth' })
-      queryClient.setQueryData(['auth', 'me'], user)
+      queryClient.setQueryData(keys.session, user)
     },
   })
 }
@@ -46,7 +47,7 @@ export function useRegister() {
     mutationFn: (payload: AuthPayload) => register(payload),
     onSuccess: (user) => {
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth' })
-      queryClient.setQueryData(['auth', 'me'], user)
+      queryClient.setQueryData(keys.session, user)
     },
   })
 }
@@ -57,13 +58,13 @@ export function useLogout() {
     mutationFn: logout,
     onSuccess: () => {
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth' })
-      queryClient.setQueryData(['auth', 'me'], null)
+      queryClient.setQueryData(keys.session, null)
     },
   })
 }
 
 export function useAuthOptions() {
-  return useQuery({ queryKey: ['auth', 'options'], queryFn: fetchAuthOptions })
+  return useQuery({ queryKey: keys.options, queryFn: fetchAuthOptions })
 }
 
 export function useGoogleAuth() {

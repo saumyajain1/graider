@@ -137,7 +137,13 @@ def normalize_rubric_order(question_part):
 
 
 @extend_schema_view(
-    get=api_schema(response=RubricQuestionSerializer(many=True)),
+    get=api_schema(
+        method="get",
+        operation_id="list_rubric",
+        tag="Marking guide",
+        summary="Read ordered criteria and question maxima",
+        response=RubricQuestionSerializer(many=True),
+    ),
 )
 class RubricListCreateView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
@@ -153,6 +159,10 @@ class RubricListCreateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="add_criterion",
+        tag="Marking guide",
+        summary="Add a criterion with positive points",
         request=RubricCriterionCreateSerializer,
         protects_work=True,
         response=RubricCriterionResponseSerializer,
@@ -184,6 +194,10 @@ class RubricCriterionCreateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="generate_rubric",
+        tag="Marking guide",
+        summary="Queue missing or replacement rubric criteria",
         request=ArtifactGenerationSerializer,
         response=JobDetailSerializer,
         code=202,
@@ -204,11 +218,22 @@ class RubricGenerateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     patch=api_schema(
+        method="patch",
+        operation_id="edit_criterion",
+        tag="Marking guide",
+        summary="Edit a criterion and preserve published snapshots",
         request=RubricCriterionWriteSerializer,
         response=RubricCriterionResponseSerializer,
         protects_work=True,
     ),
-    delete=api_schema(code=204, protects_work=True),
+    delete=api_schema(
+        method="delete",
+        operation_id="delete_criterion",
+        tag="Marking guide",
+        summary="Remove a criterion from the live rubric",
+        code=204,
+        protects_work=True,
+    ),
 )
 class RubricCriterionDetailView(TeacherScopedArtifactView):
     def locked_criterion(self, criterion_id):

@@ -596,7 +596,7 @@ class JobAPITests(JobFixtures, TestCase):
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.force_login(self.owner)
         self.job = self.enqueue()
-        self.base = f"/api/ai/jobs/{self.job.id}/"
+        self.base = f"/api/ai/jobs/{self.job.id}"
 
     def test_list_and_detail_show_owned_metadata_without_inputs_or_checkpoints(self):
         self.assignment.teacher = self.other
@@ -611,7 +611,7 @@ class JobAPITests(JobFixtures, TestCase):
                 list(self.assignment.question_parts.all()), "replace", options
             ),
         )[0]
-        response = self.client.get("/api/ai/jobs/")
+        response = self.client.get("/api/ai/jobs")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["count"], 1)
         detail = self.client.get(self.base).json()
@@ -619,10 +619,10 @@ class JobAPITests(JobFixtures, TestCase):
         self.assertNotIn("input_snapshot", detail)
         self.assertNotIn("steps", detail)
         self.assertNotIn("owner", detail)
-        self.assertEqual(self.client.get(f"/api/ai/jobs/{foreign.id}/").status_code, 404)
-        self.assertEqual(self.client.get("/api/ai/jobs/?state=garbage").status_code, 400)
+        self.assertEqual(self.client.get(f"/api/ai/jobs/{foreign.id}").status_code, 404)
+        self.assertEqual(self.client.get("/api/ai/jobs?state=garbage").status_code, 400)
         self.assertEqual(
-            self.client.get("/api/ai/jobs/?assignment_id=not-a-number").status_code, 400
+            self.client.get("/api/ai/jobs?assignment_id=not-a-number").status_code, 400
         )
         self.client.logout()
         self.assertEqual(self.client.get(self.base).status_code, 403)
@@ -632,13 +632,13 @@ class JobAPITests(JobFixtures, TestCase):
         return self.client.cookies["csrftoken"].value
 
     def test_write_routes_enforce_csrf_and_retry_reports_worker_unavailable(self):
-        self.assertEqual(self.client.post(self.base + "cancel/").status_code, 403)
-        self.assertEqual(self.client.post(self.base + "retry/", {}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(self.base + "/cancel").status_code, 403)
+        self.assertEqual(self.client.post(self.base + "/retry", {}, format="json").status_code, 403)
         token = self.csrf()
-        retry = self.client.post(self.base + "retry/", {}, format="json", HTTP_X_CSRFTOKEN=token)
+        retry = self.client.post(self.base + "/retry", {}, format="json", HTTP_X_CSRFTOKEN=token)
         self.assertEqual(retry.status_code, 503)
         self.assertEqual(
-            self.client.post(self.base + "cancel/", HTTP_X_CSRFTOKEN=token).status_code, 200
+            self.client.post(self.base + "/cancel", HTTP_X_CSRFTOKEN=token).status_code, 200
         )
         self.job.refresh_from_db()
         self.assertEqual(self.job.state, JobState.CANCELLED)
@@ -646,7 +646,7 @@ class JobAPITests(JobFixtures, TestCase):
     def test_other_owner_gets_404_for_all_control_routes(self):
         self.client.force_login(self.other)
         token = self.csrf()
-        for suffix in ("cancel/", "retry/"):
+        for suffix in ("/cancel", "/retry"):
             self.assertEqual(
                 self.client.post(
                     self.base + suffix, {}, format="json", HTTP_X_CSRFTOKEN=token

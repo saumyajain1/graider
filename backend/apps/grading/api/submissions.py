@@ -147,9 +147,21 @@ class SubmissionCsvUploadSerializer(serializers.Serializer):
 
 
 @extend_schema_view(
-    get=api_schema(response=SubmissionSummarySerializer(many=True)),
+    get=api_schema(
+        method="get",
+        operation_id="list_students",
+        tag="Submissions",
+        summary="List class scores and independent flag counts",
+        response=SubmissionSummarySerializer(many=True),
+    ),
     post=api_schema(
-        request=SubmissionCreateSerializer, response=StudentSubmissionSerializer, code=201
+        method="post",
+        operation_id="add_submission",
+        tag="Submissions",
+        summary="Add student work from text or a private file",
+        request=SubmissionCreateSerializer,
+        response=StudentSubmissionSerializer,
+        code=201,
     ),
 )
 class SubmissionListCreateView(TeacherScopedArtifactView):
@@ -218,8 +230,18 @@ class SubmissionListCreateView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response=SubmissionImportSerializer(many=True)),
+    get=api_schema(
+        method="get",
+        operation_id="list_imports",
+        tag="Submissions",
+        summary="List private CSV receipts",
+        response=SubmissionImportSerializer(many=True),
+    ),
     post=api_schema(
+        method="post",
+        operation_id="import_submissions",
+        tag="Submissions",
+        summary="Validate all CSV rows and save one receipt",
         request=SubmissionCsvUploadSerializer,
         response=SubmissionImportSerializer,
         code=201,
@@ -258,7 +280,13 @@ class SubmissionImportListView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response={(200, "text/csv"): OpenApiTypes.BINARY}),
+    get=api_schema(
+        method="get",
+        operation_id="download_import",
+        tag="Submissions",
+        summary="Download the original CSV by receipt",
+        response={(200, "text/csv"): OpenApiTypes.BINARY},
+    ),
 )
 class SubmissionImportFileView(TeacherScopedArtifactView):
     def get(self, request, import_id):
@@ -271,10 +299,14 @@ class SubmissionImportFileView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     get=api_schema(
+        method="get",
+        operation_id="download_submission",
+        tag="Submissions",
+        summary="Download the original student upload",
         response={
             (200, "application/pdf"): OpenApiTypes.BINARY,
             (200, "text/plain"): OpenApiTypes.BINARY,
-        }
+        },
     ),
 )
 class SubmissionResponseFileView(TeacherScopedArtifactView):
@@ -288,7 +320,13 @@ class SubmissionResponseFileView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response={(200, "text/csv"): OpenApiTypes.BINARY}),
+    get=api_schema(
+        method="get",
+        operation_id="export_grades",
+        tag="Submissions",
+        summary="Export the full class with marks and feedback",
+        response={(200, "text/csv"): OpenApiTypes.BINARY},
+    ),
 )
 class AssignmentExportCsvView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):

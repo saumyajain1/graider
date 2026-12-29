@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -551,13 +552,13 @@ export function SubmissionReviewPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const gradingQuery = useQuery({
-    queryKey: ['submissions', submissionId, 'grading'],
+    queryKey: keys.review(submissionId),
     refetchOnMount: 'always',
     queryFn: () => getSubmissionGrading(Number(submissionId)),
     enabled: Boolean(submissionId),
@@ -566,10 +567,7 @@ export function SubmissionReviewPage() {
   })
 
   const refreshReviewData = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['submissions', submissionId, 'grading'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'submissions'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    await refreshWorkspace(queryClient, assignmentId, submissionId)
   }
 
   const updateMutation = useMutation({

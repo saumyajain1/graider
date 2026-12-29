@@ -160,7 +160,7 @@ def main():
                 headers={"X-CSRFToken": client.cookies["csrftoken"]},
             )
             assert response.status_code == 503 and "maintenance" in response.text
-            assert client.get(f"/api/ai/jobs/{job.id}/").json()["state"] == "queued"
+            assert client.get(f"/api/ai/jobs/{job.id}").json()["state"] == "queued"
             assert client.get(f"/api/assignments/{assignment.id}").status_code == 200
         docker("rm", "--force", name)
         started = False
@@ -176,7 +176,7 @@ def main():
             time.sleep(0.3)
         assert job.state == "succeeded"
         with session() as client:
-            response = client.get(f"/api/ai/jobs/{job.id}/")
+            response = client.get(f"/api/ai/jobs/{job.id}")
             assert response.status_code == 200 and response.json()["state"] == "succeeded"
             answers = client.get(f"/api/assignments/{assignment.id}/reference-answers").json()
             assert answers[0]["answer_text"] == "Recovered from saved response."

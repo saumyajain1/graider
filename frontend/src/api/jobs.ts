@@ -41,13 +41,13 @@ export type AIJob = {
 type JobPage = { results: AIJob[]; next: string | null }
 
 export function getJob(id: string, signal?: AbortSignal) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/`, { signal })
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}`, { signal })
 }
 
 export async function discoverJobs(signal?: AbortSignal) {
-  const recent = await apiRequest<JobPage>('/api/ai/jobs/', { signal })
+  const recent = await apiRequest<JobPage>('/api/ai/jobs', { signal })
   const all = new Map(recent.results.map((job) => [job.id, job]))
-  let path: string | null = '/api/ai/jobs/?active_only=true'
+  let path: string | null = '/api/ai/jobs?active_only=true'
   while (path) {
     const page: JobPage = await apiRequest<JobPage>(path, { signal })
     page.results.forEach((job) => all.set(job.id, job))
@@ -65,10 +65,10 @@ export async function discoverJobs(signal?: AbortSignal) {
 }
 
 export function cancelJob(id: string) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/cancel/`, { method: 'POST', body: '{}' })
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}/cancel`, { method: 'POST', body: '{}' })
 }
 export function retryJob(id: string, confirmPossibleCharge: boolean) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/retry/`, {
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}/retry`, {
     method: 'POST',
     body: JSON.stringify({ confirm_possible_charge: confirmPossibleCharge }),
   })

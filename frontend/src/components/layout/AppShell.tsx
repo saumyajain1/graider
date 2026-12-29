@@ -1,3 +1,4 @@
+import { keys } from '../../api/queries'
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import {
@@ -61,7 +62,7 @@ export function AppShell({ children }: PropsWithChildren) {
   const assignmentId = getAssignmentId(location.pathname)
 
   const { data: assignment } = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })

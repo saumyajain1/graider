@@ -75,7 +75,13 @@ class ArtifactGenerationSerializer(TargetQuestionSerializer):
 
 
 @extend_schema_view(
-    get=api_schema(response=ReferenceAnswerItemSerializer(many=True)),
+    get=api_schema(
+        method="get",
+        operation_id="list_references",
+        tag="Marking guide",
+        summary="Read each question and its reference answer",
+        response=ReferenceAnswerItemSerializer(many=True),
+    ),
 )
 class ReferenceAnswerListCreateView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
@@ -91,6 +97,10 @@ class ReferenceAnswerListCreateView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="generate_references",
+        tag="Marking guide",
+        summary="Queue missing or replacement reference answers",
         request=ArtifactGenerationSerializer,
         response=JobDetailSerializer,
         code=202,
@@ -109,7 +119,14 @@ class ReferenceAnswerGenerateView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    put=api_schema(request=ReferenceAnswerWriteSerializer, response=ReferenceAnswerItemSerializer)
+    put=api_schema(
+        method="put",
+        operation_id="save_reference",
+        tag="Marking guide",
+        summary="Set the complete teacher reference for a question",
+        request=ReferenceAnswerWriteSerializer,
+        response=ReferenceAnswerItemSerializer,
+    )
 )
 class ReferenceAnswerDetailView(TeacherScopedArtifactView):
     @transaction.atomic

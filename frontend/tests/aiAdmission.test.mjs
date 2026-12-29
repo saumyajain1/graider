@@ -84,15 +84,15 @@ test('discovers active jobs beyond the recent page and expands child progress', 
   const seen = []
   globalThis.fetch = async (path) => {
     seen.push(path)
-    if (path === '/api/ai/jobs/')
+    if (path === '/api/ai/jobs')
       return response({
         results: [{ id: 'recent', operation: 'questions', created_at: '2026-10-03' }],
         next: null,
       })
-    if (path === '/api/ai/jobs/?active_only=true')
+    if (path === '/api/ai/jobs?active_only=true')
       return response({
         results: [{ id: 'older-batch', operation: 'grade_batch', created_at: '2026-10-01' }],
-        next: 'http://localhost/api/ai/jobs/?active_only=true&page=2',
+        next: 'http://localhost/api/ai/jobs?active_only=true&page=2',
       })
     if (path.includes('page=2'))
       return response({
@@ -115,7 +115,7 @@ test('discovers active jobs beyond the recent page and expands child progress', 
     ['recent', 'older-single', 'older-batch'],
   )
   assert.equal(jobs[2].children[0].state, 'succeeded')
-  assert.ok(seen.includes('/api/ai/jobs/?active_only=true&page=2'))
+  assert.ok(seen.includes('/api/ai/jobs?active_only=true&page=2'))
 })
 
 test('an unexpected AI response preserves the key for checking admission on retry', async () => {

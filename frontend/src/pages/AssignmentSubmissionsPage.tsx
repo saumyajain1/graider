@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -53,13 +54,13 @@ export function AssignmentSubmissionsPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const submissionsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'submissions'],
+    queryKey: keys.assignment(assignmentId, 'submissions'),
     queryFn: () => listSubmissions(assignmentId!),
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
@@ -70,16 +71,13 @@ export function AssignmentSubmissionsPage() {
   const gradingReady = assignmentQuery.data?.readiness.can_grade ?? false
 
   const importsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'imports'],
+    queryKey: keys.assignment(assignmentId, 'imports'),
     queryFn: () => listSubmissionImports(assignmentId!),
     enabled: Boolean(assignmentId) && intakeOpen,
   })
 
   const refreshAssignmentData = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'submissions'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'imports'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    await refreshWorkspace(queryClient, assignmentId)
   }
 
   const createMutation = useMutation({

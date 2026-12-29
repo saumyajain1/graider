@@ -191,7 +191,7 @@ def main():
         observed_first = None
         started = last_progress = time.monotonic()
         while time.monotonic() - started < args.timeout_seconds:
-            response, duration = api(f"/api/ai/jobs/{parent.pk}/")
+            response, duration = api(f"/api/ai/jobs/{parent.pk}")
             response_latencies.append(duration)
             job = response.json()
             completed = sum(child["state"] == "succeeded" for child in job["children"])

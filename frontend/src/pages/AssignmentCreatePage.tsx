@@ -1,3 +1,4 @@
+import { refreshWorkspace } from '../api/queries'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -22,7 +23,7 @@ export function AssignmentCreatePage() {
   const createMutation = useMutation({
     mutationFn: createAssignment,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient)
     },
   })
 

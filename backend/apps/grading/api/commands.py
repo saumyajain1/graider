@@ -14,6 +14,10 @@ from .scope import TeacherScopedArtifactView
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="grade_student",
+        tag="Review",
+        summary="Grade one student or regrade a saved answer",
         request=SubmissionGradeRequestSerializer,
         response=JobDetailSerializer,
         code=202,
@@ -38,6 +42,10 @@ class SubmissionGradeView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="grade_class",
+        tag="Review",
+        summary="Grade eligible students or confirm a class regrade",
         request=GradingJobRequestSerializer,
         response=JobDetailSerializer,
         code=202,

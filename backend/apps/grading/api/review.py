@@ -264,7 +264,14 @@ def serialize_submission_grading(submission):
 
 
 @extend_schema_view(
-    patch=api_schema(request=MappedAnswerEditSerializer, response=SubmissionAnswerPartSerializer)
+    patch=api_schema(
+        method="patch",
+        operation_id="edit_answer",
+        tag="Review",
+        summary="Correct the displayed answer without changing marks",
+        request=MappedAnswerEditSerializer,
+        response=SubmissionAnswerPartSerializer,
+    )
 )
 class MappedAnswerEditView(TeacherScopedArtifactView):
     @transaction.atomic
@@ -306,7 +313,13 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
 
 
 class RemovedQuestionNoticeView(TeacherScopedArtifactView):
-    @api_schema(code=204)
+    @api_schema(
+        method="delete",
+        operation_id="dismiss_removal",
+        tag="Review",
+        summary="Dismiss a historical question notice",
+        code=204,
+    )
     @transaction.atomic
     def delete(self, request, submission_id, question_id):
         submission = self.get_submission(submission_id)
@@ -317,7 +330,13 @@ class RemovedQuestionNoticeView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    get=api_schema(response=SubmissionGradingSerializer),
+    get=api_schema(
+        method="get",
+        operation_id="get_submission",
+        tag="Review",
+        summary="Read student work, grade versions and marking guide",
+        response=SubmissionGradingSerializer,
+    ),
 )
 class SubmissionDetailView(TeacherScopedArtifactView):
     def get(self, request, submission_id):
@@ -328,6 +347,10 @@ class SubmissionDetailView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     patch=api_schema(
+        method="patch",
+        operation_id="edit_grade",
+        tag="Review",
+        summary="Save teacher feedback or scores using grade_updated_at",
         request=GradingResultReviewSerializer,
         response=GradingResultSerializer,
         errors={409: APIErrorSerializer},
@@ -365,7 +388,13 @@ class GradeView(TeacherScopedArtifactView):
 
 @extend_schema_view(
     post=api_schema(
-        request=None, response=StudentSubmissionSerializer, errors={409: APIErrorSerializer}
+        method="post",
+        operation_id="reopen_submission",
+        tag="Review",
+        summary="Reopen a finalized student and keep grades",
+        request=None,
+        response=StudentSubmissionSerializer,
+        errors={409: APIErrorSerializer},
     )
 )
 class SubmissionReopenView(TeacherScopedArtifactView):
@@ -383,7 +412,14 @@ class SubmissionReopenView(TeacherScopedArtifactView):
 
 
 @extend_schema_view(
-    post=api_schema(response=StudentSubmissionSerializer, errors={409: APIErrorSerializer}),
+    post=api_schema(
+        method="post",
+        operation_id="finalize_submission",
+        tag="Review",
+        summary="Finalize complete scores after review",
+        response=StudentSubmissionSerializer,
+        errors={409: APIErrorSerializer},
+    ),
 )
 class SubmissionFinalizeView(TeacherScopedArtifactView):
     def post(self, request, submission_id):

@@ -337,7 +337,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         job = AIJob.objects.get(id=response.data["id"])
         self.assertEqual(job.state, "failed")
         self.assertEqual(job.error_message, "AI request failed. Please try again.")
-        self.assertNotIn("private details", str(self.client.get(f"/api/ai/jobs/{job.id}/").data))
+        self.assertNotIn("private details", str(self.client.get(f"/api/ai/jobs/{job.id}").data))
         self.assertNotIn(
             "private details",
             str(self.client.get(reverse("submission-detail", args=[submission.id])).data),
@@ -399,7 +399,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.drain_jobs()
         job = AIJob.objects.get(id=response.data["id"])
         self.assertEqual(job.state, "paused_quota")
-        self.assertNotIn("Sensitive", str(self.client.get(f"/api/ai/jobs/{job.id}/").data))
+        self.assertNotIn("Sensitive", str(self.client.get(f"/api/ai/jobs/{job.id}").data))
 
     def test_repeat_grading_replays_action_key_without_duplicate_ai_work(self):
         submission = self.prepare_grading()
