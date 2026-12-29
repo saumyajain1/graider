@@ -214,14 +214,14 @@ function QuestionEditor({
           ) : (
             pending &&
             (!canApprove(question, dirty) ? (
-              <p className="mt-2">Enter the marks, then save and approve.</p>
+              <p className="mt-2">Enter the marks, then choose Approve to save them.</p>
             ) : (
               <button
                 type="button"
                 onClick={onApprove}
-                className="mt-3 rounded-full bg-amber-950 px-4 py-2 font-semibold text-white hover:bg-amber-800"
+                className="mt-3 rounded-lg bg-amber-950 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
               >
-                Approve {partType === 'context' ? 'context' : 'question'} as written
+                Approve
               </button>
             ))
           )}
@@ -233,14 +233,14 @@ function QuestionEditor({
           onClick={() => {
             void onSave(changes).catch(() => {})
           }}
-          className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-700"
+          className="rounded-lg bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-fuchsia-700"
         >
-          {approveOnSave ? 'Save and approve' : 'Save changes'}
+          {approveOnSave ? 'Approve' : 'Save'}
         </button>
         <button
           type="button"
           onClick={() => onDelete()}
-          className="rounded-full border border-rose-200 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50"
+          className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-50"
         >
           Delete
         </button>
@@ -633,7 +633,7 @@ export function AssignmentQuestionsPage() {
               }
               className="self-end rounded-2xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Add part
+              Add
             </button>
           </fieldset>
         </section>

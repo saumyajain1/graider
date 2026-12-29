@@ -95,7 +95,7 @@ function ReferenceAnswerEditor({
           }}
           className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-700"
         >
-          Save answer
+          Save
         </button>
         <AIButton job={job} busy={isGenerating} onClick={() => onGenerate()}>
           {isGenerating ? 'Generating…' : 'Generate with AI'}

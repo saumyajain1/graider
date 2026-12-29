@@ -58,14 +58,14 @@ function MappedAnswerEditor({
   const jobs = useAIJobs()
   const drafts = useDraftSaves()
   const saved = answer.answer_text
-  const [value, setValue] = useState(saved)
-  const [editing, setEditing] = useState(false)
-  const dirty = editing && value !== saved
+  const [correction, setCorrection] = useState<string | null>(null)
+  const value = correction ?? saved
+  const dirty = value !== saved
   const save = useMutation({
     mutationFn: (correction: string) => saveCorrection(submissionId, answer, correction),
     onSuccess: async () => {
-      setEditing(false)
       await refresh()
+      setCorrection(null)
     },
   })
   const grade = useMutation({
@@ -84,88 +84,72 @@ function MappedAnswerEditor({
     locked || save.isPending || grade.isPending || Boolean(jobs.forSubmission(submissionId))
   return (
     <div className="mt-3 space-y-3 text-sm text-slate-700">
-      {editing ? (
-        <>
-          <label className="block font-medium">
-            Edit answer
-            <MathField
-              open
-              rows={6}
-              value={value}
-              disabled={busy}
-              onChange={(source) => setValue(source)}
-              className="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-normal"
-            />
-          </label>
-          <p>Saving keeps the current marks. Regrade separately to score the edited answer.</p>
+      <MathField
+        aria-label="Student answer"
+        rows={4}
+        value={value}
+        placeholder="No readable answer saved."
+        disabled={busy}
+        onChange={(source) => {
+          save.reset()
+          grade.reset()
+          setCorrection(source === saved ? null : source)
+        }}
+        className="rounded-xl border border-slate-300 p-3"
+      />
+      {dirty && (
+        <p>Saving keeps the current marks. Regrade separately to score the edited answer.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {!locked && (
           <button
             type="button"
             disabled={busy || !dirty}
             onClick={() => save.mutate(value)}
-            className="rounded-full bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-50"
+            className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
           >
-            Save answer
+            Save
           </button>
+        )}
+        {dirty && (
           <button
             type="button"
-            className="ml-4 underline"
             disabled={busy}
+            className="underline"
             onClick={() => {
-              setValue(saved)
-              setEditing(false)
+              setCorrection(null)
               save.reset()
             }}
           >
             Cancel
           </button>
-        </>
-      ) : (
-        <>
-          <p className="whitespace-pre-wrap break-words">
-            <MathText>{saved.trim() ? saved : 'No readable answer saved.'}</MathText>
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={busy}
-              className="font-semibold text-fuchsia-800 underline disabled:opacity-50"
-              onClick={() => {
-                setValue(saved)
-                save.reset()
-                grade.reset()
-                setEditing(true)
-              }}
-            >
-              Edit answer
-            </button>
-            {canRegrade && (
-              <button
-                type="button"
-                disabled={busy || drafts.hasChanges}
-                className="rounded-full border border-fuchsia-300 bg-white px-3 py-2 font-semibold text-fuchsia-900 disabled:opacity-50"
-                onClick={async () => {
-                  try {
-                    const preview = await gradePreview(
-                      `/api/submissions/${submissionId}/grade?question_part_id=${answer.question_part_id}`,
-                    )
-                    if (
-                      window.confirm(
-                        `Replace the marks and feedback for ${questionLabel}, including teacher edits? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.`,
-                      )
-                    )
-                      grade.mutate(preview.version)
-                  } catch (error) {
-                    window.alert(getApiErrorMessage(error))
-                  }
-                }}
-              >
-                Regrade this question with AI
-              </button>
-            )}
-          </div>
-        </>
-      )}
-      {save.isSuccess && !editing && !grade.isSuccess && (
+        )}
+        {canRegrade && (
+          <button
+            type="button"
+            disabled={busy || drafts.hasChanges}
+            className="rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 font-semibold text-fuchsia-900 disabled:opacity-50"
+            onClick={async () => {
+              try {
+                const preview = await gradePreview(
+                  `/api/submissions/${submissionId}/grade?question_part_id=${answer.question_part_id}`,
+                )
+                if (
+                  window.confirm(
+                    `Replace the marks and feedback for ${questionLabel}, including teacher edits? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.`,
+                  )
+                )
+                  grade.mutate(preview.version)
+              } catch (error) {
+                window.alert(getApiErrorMessage(error))
+              }
+            }}
+          >
+            Regrade
+          </button>
+        )}
+      </div>
+      {save.isSuccess && !dirty && !grade.isSuccess && (
         <p role="status">Answer saved. Marks change only after a regrade or manual edit.</p>
       )}
       {(save.isError || grade.isError) && (
@@ -420,7 +404,6 @@ function ReviewEditor({
               </label>
               <div className="min-w-0 text-sm">
                 <MathField
-                  open
                   placeholder="Feedback"
                   aria-label={'Feedback for ' + (criterion.title || 'criterion ' + (index + 1))}
                   key={saved}
@@ -467,9 +450,9 @@ function ReviewEditor({
         <div>
           <button
             type="submit"
-            className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:opacity-60"
+            className="rounded-lg bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:opacity-60"
           >
-            {isBusy ? 'Saving…' : 'Save review changes'}
+            {isBusy ? 'Saving…' : 'Save'}
           </button>
         </div>
       </fieldset>
@@ -633,7 +616,7 @@ export function SubmissionReviewPage() {
 
         <div className="rounded-[2rem] bg-slate-950 px-6 py-7 text-white">
           <p className="text-sm font-semibold tracking-[0.18em] text-fuchsia-200/65 uppercase">
-            Finalize
+            Review status
           </p>
           {submission.grading_status === 'finalized' && !drafts.hasChanges ? (
             <>
@@ -643,11 +626,11 @@ export function SubmissionReviewPage() {
               </p>
               <button
                 type="button"
-                className="rounded-full bg-white px-4 py-2 font-semibold text-slate-950"
+                className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-950"
                 disabled={reopen.isPending}
                 onClick={() => reopen.mutate()}
               >
-                Reopen for review
+                Reopen
               </button>
             </>
           ) : (
@@ -656,8 +639,8 @@ export function SubmissionReviewPage() {
                 Mark this review complete
               </h2>
               <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-                Save and finalize saves your edits, checks that every question is scored, and marks
-                this submission complete. Clear the Grading flags first. Extraction notes can stay.
+                Finalize saves your edits, checks that every question is scored, and marks this
+                submission complete. Clear the Grading flags first. Extraction notes can stay.
                 Editing a finalized review reopens it.
               </p>
               <button
@@ -671,9 +654,9 @@ export function SubmissionReviewPage() {
                   Boolean(jobs.forSubmission(submission.id))
                 }
                 onClick={() => finalizeMutation.mutate()}
-                className="mt-6 inline-flex rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-fuchsia-100 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-6 inline-flex rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-950 transition hover:bg-fuchsia-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {finalizeMutation.isPending ? 'Finalizing...' : 'Save and finalize'}
+                {finalizeMutation.isPending ? 'Finalizing...' : 'Finalize'}
               </button>
             </>
           )}
@@ -710,7 +693,7 @@ export function SubmissionReviewPage() {
               }
             }}
           >
-            Dismiss notice
+            Dismiss
           </button>
         </div>
       ))}
