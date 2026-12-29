@@ -10,8 +10,8 @@ from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .models import User
-from .throttles import IPScopedRateThrottle
+from ..models import User
+from ..throttles import IPScopedRateThrottle
 
 
 @override_settings(
@@ -201,7 +201,7 @@ class EmailDeliveryTests(TestCase):
     def test_reset_mail_uses_https_and_verified_sender(self, client):
         from django.core.mail import EmailMessage
 
-        from .email_backend import BrevoEmailBackend
+        from ..email_backend import BrevoEmailBackend
 
         message = EmailMessage(
             "Reset password",

@@ -21,13 +21,13 @@ from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
 from apps.grading.services.openai_client import OPERATION_OUTPUT_CAPS, _estimate_tokens
 from apps.grading.services.schemas import GeneratedReferenceAnswerSchema
 
-from .models import AIJob, AIJobStep
-from .recipes import execute_recipe
-from .runtime import notify_worker
-from .services import JobConflict, retry_job
-from .tests import JobFixtures
+from ..models import AIJob, AIJobStep
+from ..recipes import execute_recipe
+from ..runtime import notify_worker
+from ..services import JobConflict, retry_job
+from .test_admission import JobFixtures
 
-HELPER = Path(__file__).resolve().parents[3] / "scripts/ai_jobs_verification/worker_process.py"
+HELPER = Path(__file__).resolve().parents[4] / "scripts/ai_jobs_verification/worker_process.py"
 
 
 @override_settings(GRAIDER_AI_JOBS_ENABLED=True)

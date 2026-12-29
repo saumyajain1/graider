@@ -9,19 +9,19 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
-from .models import (
+from ..models import (
     GradingResult,
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from .services.grading_pipeline import grade_question_part
-from .services.schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
-from .services.submission_workflow import build_rubric_text
+from ..services.grading_pipeline import grade_question_part
+from ..services.schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
+from ..services.submission_workflow import build_rubric_text
 
 
 class CriterionGradingTests(JobExecutionMixin, APITestCase):

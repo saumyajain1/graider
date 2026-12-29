@@ -4,12 +4,12 @@ from django.urls import reverse
 from rest_framework.test import APITestCase
 
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
+from ..models import ReferenceAnswer, RubricCriterion
+from ..services.openai_client import LLMGenerationError
 from . import test_criterion_grading as criterion_tests
-from .models import ReferenceAnswer, RubricCriterion
-from .services.openai_client import LLMGenerationError
 
 
 class ReviewCompletionTests(JobExecutionMixin, APITestCase):
@@ -134,7 +134,7 @@ class SetupAndReplacementTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.assignment.workflow_status, Assignment.WorkflowStatus.DRAFT)
 
     def test_criterion_description_is_enough_for_grading(self):
-        from .services.submission_workflow import validate_submission_ready_for_grading
+        from ..services.submission_workflow import validate_submission_ready_for_grading
 
         self.criteria[0].title = ""
         self.criteria[0].save()

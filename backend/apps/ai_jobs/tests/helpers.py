@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 from django.db import connection
 
-from .engine import claim_next, run_claim
-from .models import AIJobCoordinator
-from .services import enqueue_job
+from ..engine import claim_next, run_claim
+from ..models import AIJobCoordinator
+from ..services import enqueue_job
 
 
 class JobExecutionMixin:

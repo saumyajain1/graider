@@ -32,16 +32,16 @@ from apps.grading.services.schemas import (
     SubmissionAnswerMappingSchema,
 )
 from apps.grading.services.usage import reserve_usage
-from apps.grading.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
+from apps.grading.tests.test_uploads import PRIVATE_TEST_STORAGE, pdf_with_pages
 
-from .accounting import AttemptAccounting, RecipeService
-from .engine import claim_next, heartbeat, run_claim
-from .models import AIJob, AIJobAttempt, AIJobStep, JobState
-from .recipes import execute_recipe
-from .runtime import Worker, notify_worker
-from .serializers import JobDetailSerializer
-from .services import JobConflict, cancel_job, retry_job
-from .tests import JobFixtures
+from ..accounting import AttemptAccounting, RecipeService
+from ..engine import claim_next, heartbeat, run_claim
+from ..models import AIJob, AIJobAttempt, AIJobStep, JobState
+from ..recipes import execute_recipe
+from ..runtime import Worker, notify_worker
+from ..serializers import JobDetailSerializer
+from ..services import JobConflict, cancel_job, retry_job
+from .test_admission import JobFixtures
 
 
 @override_settings(GRAIDER_AI_JOBS_ENABLED=True)

@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 
-from .models import Assignment
+from ..models import Assignment
 
 
 class ReplacementSourceTests(APITestCase):

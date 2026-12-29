@@ -10,18 +10,18 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
-from .models import (
+from ..models import (
     GradingResult,
     ReferenceAnswer,
     RubricCriterion,
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from .services.generation import build_shared_context, generate_question_parts
-from .services.schemas import GeneratedQuestionSetSchema
+from ..services.generation import build_shared_context, generate_question_parts
+from ..services.schemas import GeneratedQuestionSetSchema
 
 
 def build_pdf(text):
@@ -111,7 +111,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertIsNone(other_result.score)
 
     def test_reference_answer_generation_surfaces_llm_failures(self):
-        from .services import LLMGenerationError
+        from ..services import LLMGenerationError
 
         self.ai_outputs["reference_answer"] = LLMGenerationError("Malformed model output.")
         response = self.client.post(
@@ -124,7 +124,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(job.error_message, "AI request failed. Please try again.")
 
     def test_quota_exhaustion_pauses_accepted_job(self):
-        from .services.usage import LLMQuotaExceeded
+        from ..services.usage import LLMQuotaExceeded
 
         self.ai_outputs["reference_answer"] = LLMQuotaExceeded(
             "Your daily AI allowance is used up."
@@ -139,7 +139,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertIn("allowance", job.error_message)
 
     def test_provider_spend_limit_pauses_job_with_safe_message(self):
-        from .services.openai_client import LLMSpendLimitError
+        from ..services.openai_client import LLMSpendLimitError
 
         self.ai_outputs["reference_answer"] = LLMSpendLimitError("Sensitive provider details")
         response = self.client.post(
@@ -324,7 +324,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.assertEqual(GradingResult.objects.count(), 1)
 
     def test_grading_failure_does_not_expose_provider_details(self):
-        from .services import LLMGenerationError
+        from ..services import LLMGenerationError
 
         submission = self.prepare_grading()
         self.ai_outputs["answer_mapping"] = LLMGenerationError(
@@ -389,7 +389,7 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
         self.ai_provider.assert_not_called()
 
     def test_grade_all_pauses_on_provider_spend_limit(self):
-        from .services.openai_client import LLMSpendLimitError
+        from ..services.openai_client import LLMSpendLimitError
 
         self.prepare_grading()
         self.ai_outputs["answer_mapping"] = LLMSpendLimitError("Sensitive provider details")

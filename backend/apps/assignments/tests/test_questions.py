@@ -7,9 +7,9 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 
-from .models import Assignment, QuestionPart
+from ..models import Assignment, QuestionPart
 
 
 def build_pdf(text):

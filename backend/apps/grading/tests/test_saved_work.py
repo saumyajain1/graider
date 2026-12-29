@@ -10,11 +10,10 @@ from django.urls import reverse
 from rest_framework.test import APITestCase
 
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import QuestionPart
 
-from . import test_criterion_grading as grading
-from .models import (
+from ..models import (
     GradingResult,
     LLMUsage,
     ReferenceAnswer,
@@ -22,7 +21,8 @@ from .models import (
     SubmissionAnswerPart,
     SubmissionImport,
 )
-from .services.openai_client import LLMGenerationError
+from ..services.openai_client import LLMGenerationError
+from . import test_criterion_grading as grading
 from .test_uploads import PRIVATE_TEST_STORAGE
 
 

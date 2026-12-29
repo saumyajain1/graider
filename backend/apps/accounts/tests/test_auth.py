@@ -4,8 +4,8 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from .models import User
-from .throttles import IPScopedRateThrottle
+from ..models import User
+from ..throttles import IPScopedRateThrottle
 
 
 class AuthApiTests(TestCase):

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from .settings import BASE_DIR
+from ..settings import BASE_DIR
 
 
 class ProductionSettingsTests(SimpleTestCase):

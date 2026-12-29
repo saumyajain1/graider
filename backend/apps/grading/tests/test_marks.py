@@ -7,14 +7,14 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 from apps.ai_jobs.models import AIJob
-from apps.ai_jobs.test_helpers import JobExecutionMixin
+from apps.ai_jobs.tests.helpers import JobExecutionMixin
 from apps.assignments.models import Assignment, QuestionPart
 
-from .models import GradingResult, ReferenceAnswer, RubricCriterion, StudentSubmission
-from .services.generation import generate_question_parts
-from .services.mark_scaling import scale_criteria
-from .services.schemas import GeneratedQuestionSetSchema
-from .services.submission_workflow import (
+from ..models import GradingResult, ReferenceAnswer, RubricCriterion, StudentSubmission
+from ..services.generation import generate_question_parts
+from ..services.mark_scaling import scale_criteria
+from ..services.schemas import GeneratedQuestionSetSchema
+from ..services.submission_workflow import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
 )
@@ -47,7 +47,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
         )
 
     def test_no_scored_questions_leave_the_total_blank(self):
-        from .services.submission_workflow import calculate_submission_total
+        from ..services.submission_workflow import calculate_submission_total
 
         self.question.delete()
         self.assertIsNone(calculate_submission_total(self.submission))

@@ -11,9 +11,9 @@ from apps.grading.services.schemas import (
     SubmissionAnswerMappingSchema,
 )
 
-from .engine import claim_next, run_claim
-from .models import AIJob, JobState
-from .tests import JobFixtures
+from ..engine import claim_next, run_claim
+from ..models import AIJob, JobState
+from .test_admission import JobFixtures
 
 
 @override_settings(GRAIDER_AI_JOBS_ENABLED=True)

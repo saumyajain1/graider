@@ -19,8 +19,8 @@ from django.urls import reverse
 
 from apps.assignments.models import Assignment
 
-from .models import User
-from .throttles import IPScopedRateThrottle
+from ..models import User
+from ..throttles import IPScopedRateThrottle
 
 PROVIDERS = {
     "google": {

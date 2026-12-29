@@ -15,9 +15,9 @@ from rest_framework.test import APIClient
 from apps.assignments.models import Assignment
 from apps.grading.models import GradingResult, LLMUsage, ReferenceAnswer, SubmissionImport
 
-from .models import AIJob, AIJobAttempt, AIJobStep, AIJobTarget
-from .retention import prune_jobs
-from .tests import JobFixtures
+from ..models import AIJob, AIJobAttempt, AIJobStep, AIJobTarget
+from ..retention import prune_jobs
+from .test_admission import JobFixtures
 
 
 class RetentionTests(JobFixtures, TestCase):

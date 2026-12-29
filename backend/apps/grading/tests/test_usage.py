@@ -14,15 +14,15 @@ from pydantic import BaseModel
 
 from apps.accounts.models import User
 
-from .models import LLMQuotaLock, LLMUsage
-from .services import usage as usage_service
-from .services.openai_client import (
+from ..models import LLMQuotaLock, LLMUsage
+from ..services import usage as usage_service
+from ..services.openai_client import (
     LLMConfigurationError,
     LLMGenerationError,
     LLMSpendLimitError,
     OpenAIChatService,
 )
-from .services.usage import LLMQuotaExceeded, finish_usage, reserve_usage
+from ..services.usage import LLMQuotaExceeded, finish_usage, reserve_usage
 
 
 class Reply(BaseModel):

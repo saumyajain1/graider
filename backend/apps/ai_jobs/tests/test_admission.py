@@ -22,9 +22,9 @@ from apps.grading.models import (
 )
 from apps.grading.services.saved_work import ConfirmationRequired, impact_version
 
-from .models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
-from .services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
-from .snapshots import fingerprint
+from ..models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
+from ..services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job
+from ..snapshots import fingerprint
 
 
 class JobFixtures:
@@ -361,7 +361,7 @@ class AdmissionTests(JobFixtures, TestCase):
         self.assertEqual(AIJob.objects.count(), 2)
 
     def test_failure_during_child_creation_rolls_back_parent_and_previous_children(self):
-        from . import services
+        from .. import services
 
         self.make_submission("Student Two")
         create = services.create_job
