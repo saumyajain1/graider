@@ -22,7 +22,7 @@ from ..models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from ..services.submission_workflow import build_rubric_text
+from ..services.scoring import build_rubric_text
 
 
 class CriterionGradingTests(JobExecutionMixin, APITestCase):

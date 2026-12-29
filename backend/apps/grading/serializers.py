@@ -15,7 +15,7 @@ from .models import (
     SubmissionImport,
 )
 from .services.freshness import current_inputs, live_parts
-from .services.submission_workflow import criterion_snapshots
+from .services.scoring import criterion_snapshots
 
 
 def require_content(value):

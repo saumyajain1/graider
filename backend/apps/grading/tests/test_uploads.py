@@ -271,7 +271,7 @@ class PrivateUploadTests(APITestCase):
         self.assertEqual(response.status_code, 413)
         self.assertEqual(Assignment.objects.count(), 0)
 
-    @patch("apps.assignments.services.PdfReader", side_effect=ValueError("internal parser detail"))
+    @patch("common.uploads.PdfReader", side_effect=ValueError("internal parser detail"))
     def test_pdf_parser_failure_is_safe_for_assignment_and_submission(self, reader):
         assignment = self.make_assignment()
         requests = (

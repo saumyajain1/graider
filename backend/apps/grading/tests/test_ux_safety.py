@@ -134,7 +134,7 @@ class SetupAndReplacementTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.assignment.workflow_status, Assignment.WorkflowStatus.DRAFT)
 
     def test_criterion_description_is_enough_for_grading(self):
-        from ..services.submission_workflow import validate_submission_ready_for_grading
+        from ..services.review import validate_submission_ready_for_grading
 
         self.criteria[0].title = ""
         self.criteria[0].save()

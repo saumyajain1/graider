@@ -14,7 +14,7 @@ from apps.assignments.models import Assignment, QuestionPart
 
 from ..models import GradingResult, ReferenceAnswer, RubricCriterion, StudentSubmission
 from ..services.mark_scaling import scale_criteria
-from ..services.submission_workflow import (
+from ..services.review import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
 )
@@ -47,7 +47,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
         )
 
     def test_no_scored_questions_leave_the_total_blank(self):
-        from ..services.submission_workflow import calculate_submission_total
+        from ..services.review import calculate_submission_total
 
         self.question.delete()
         self.assertIsNone(calculate_submission_total(self.submission))

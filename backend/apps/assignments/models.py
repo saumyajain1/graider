@@ -2,6 +2,8 @@ from common.uploads import object_key
 from django.conf import settings
 from django.db import models
 
+from .readiness import assignment_readiness
+
 
 def assignment_source_upload_to(instance, filename):
     return object_key(f"assignments/{instance.teacher_id}", filename)
@@ -41,14 +43,14 @@ class Assignment(models.Model):
 
     @property
     def workflow_status(self):
-        from .readiness import assignment_readiness
+        return self.status_for(assignment_readiness(self))
 
-        questions, marks_ready, answers_ready, rubric_ready = assignment_readiness(self)
-        if not marks_ready:
+    def status_for(self, ready):
+        if not ready.questions_ready:
             return self.WorkflowStatus.DRAFT
-        if not answers_ready:
+        if not ready.reference_answers_ready:
             return self.WorkflowStatus.QUESTIONS_READY
-        if not rubric_ready:
+        if not ready.rubric_ready:
             return self.WorkflowStatus.REFERENCE_ANSWERS_READY
         submissions = getattr(self, "submissions", None)
         if submissions is not None and submissions.exists():

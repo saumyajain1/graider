@@ -7,7 +7,7 @@ from django.conf import settings
 from django.http import HttpResponse
 
 from ..models import StudentSubmission
-from .submission_workflow import question_queryset_for_assignment
+from .review import question_queryset_for_assignment
 
 logger = logging.getLogger(__name__)
 

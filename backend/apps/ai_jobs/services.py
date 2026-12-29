@@ -1,5 +1,6 @@
 """Durable admission/control only. Execution and provider calls belong to the worker."""
 
+from common.confirmation import check_impact
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -7,7 +8,6 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from apps.assignments.models import Assignment
 from apps.grading.models import GradingResult, StudentSubmission
-from apps.grading.services.saved_work import check_impact
 
 from .models import (
     ACTIVE_STATES,

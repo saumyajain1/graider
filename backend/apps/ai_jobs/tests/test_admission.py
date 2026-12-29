@@ -4,6 +4,7 @@ from decimal import Decimal
 from threading import Barrier
 from unittest.mock import patch
 
+from common.confirmation import ConfirmationRequired
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -20,7 +21,7 @@ from apps.grading.models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
-from apps.grading.services.saved_work import ConfirmationRequired, impact_version
+from apps.grading.services.saved_work import impact_version
 
 from ..models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarget, JobState
 from ..services import JobConflict, QueueFull, cancel_job, enqueue_job, retry_job

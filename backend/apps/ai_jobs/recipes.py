@@ -1,11 +1,6 @@
 from ai import operations
 
-from apps.grading.services.freshness import grade_fingerprints
-from apps.grading.services.submission_workflow import (
-    build_rubric_text,
-    criterion_snapshots,
-    validate_criterion_grades,
-)
+from apps.grading.services.scoring import score_answer
 
 from .models import AIJob
 
@@ -59,43 +54,11 @@ def execute_recipe(step, service):
             "extraction_reason": answer["extraction_reason"] or "",
         }
         text = mapping["answer_text"]
-    if text.strip():
-        rubric = build_rubric_text(question)
-        grade = operations.grade_question_part(
-            question, question.reference_text, rubric, text, service=service
-        )
-        criteria = validate_criterion_grades(question, grade)
-        feedback, reasoning, confidence, needs_review = (
-            grade.feedback,
-            grade.reasoning_summary,
-            grade.confidence_score,
-            grade.needs_review,
-        )
-    else:
-        criteria = criterion_snapshots(question)
-        feedback = (
-            "No readable work was available for this question."
-            if mapping.get("extraction_status") == "unreadable"
-            else "No answer found for this question."
-        )
-        reasoning, confidence, needs_review = (
-            "No usable answer was present in the submission.",
-            1,
-            False,
-        )
-        for criterion in criteria:
-            criterion.update(score="0", feedback=feedback)
-    return {
-        "question_id": question.id,
-        "grading_inputs": grade_fingerprints(
-            question,
-            job.input_snapshot["configuration"]["submission_grading"] if text.strip() else None,
-            job.input_snapshot["prompt_version"],
-        ),
-        **mapping,
-        "criteria": criteria,
-        "feedback": feedback,
-        "reasoning": reasoning,
-        "confidence": confidence,
-        "needs_review": needs_review,
-    }
+    return score_answer(
+        question,
+        text,
+        mapping,
+        job.input_snapshot["configuration"]["submission_grading"],
+        job.input_snapshot["prompt_version"],
+        service,
+    )

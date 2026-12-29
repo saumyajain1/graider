@@ -15,8 +15,8 @@ from apps.grading.models import (
     StudentSubmission,
     SubmissionAnswerPart,
 )
+from apps.grading.services.review import calculate_submission_total
 from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
-from apps.grading.services.submission_workflow import calculate_submission_total
 
 from .models import AIJob
 from .snapshots import capture_inputs, fingerprint, inputs_unchanged

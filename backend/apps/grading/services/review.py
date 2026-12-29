@@ -1,13 +1,12 @@
 from decimal import Decimal
 
-from ai.exceptions import LLMGenerationError
 from django.db import transaction
 from django.utils import timezone
 
 from apps.assignments.models import QuestionPart
-from apps.assignments.readiness import REVIEW_REQUIRED, assignment_readiness, has_pending_approvals
+from apps.assignments.readiness import assignment_readiness
 
-from ..models import ReferenceAnswer, StudentSubmission
+from ..models import StudentSubmission
 
 
 class SubmissionNotReadyError(ValueError):
@@ -21,13 +20,6 @@ class SubmissionGradingInProgressError(Exception):
 def question_queryset_for_assignment(assignment):
     return assignment.question_parts.filter(part_type=QuestionPart.PartType.QUESTION).order_by(
         "display_order", "id"
-    )
-
-
-def build_rubric_text(question_part):
-    return "\n".join(
-        f"- criterion_id={criterion.id}: {criterion.title} ({criterion.max_points} pts): {criterion.description}"
-        for criterion in question_part.criteria
     )
 
 
@@ -50,87 +42,10 @@ def calculate_submission_total(submission):
     return total
 
 
-def criterion_snapshots(question):
-    return [
-        {
-            "criterion_id": criterion.id,
-            "title": criterion.title,
-            "description": criterion.description,
-            "max_points": str(criterion.max_points),
-            "score": None,
-            "feedback": "",
-        }
-        for criterion in question.criteria
-    ]
-
-
-def validate_criterion_grades(question, grade):
-    rows = criterion_snapshots(question)
-    grades = {item.criterion_id: item for item in grade.criteria}
-    if len(grades) != len(grade.criteria) or set(grades) != {row["criterion_id"] for row in rows}:
-        raise LLMGenerationError("AI did not grade every rubric criterion exactly once.")
-    for row in rows:
-        item = grades[row["criterion_id"]]
-        score = Decimal(str(item.score))
-        if (
-            not score.is_finite()
-            or score < 0
-            or score > Decimal(row["max_points"])
-            or score != score.quantize(Decimal("0.01"))
-            or not item.feedback.strip()
-        ):
-            raise LLMGenerationError("AI returned invalid rubric criterion marks or feedback.")
-        row.update(
-            score=str(score),
-            feedback=item.feedback,
-        )
-    return rows
-
-
-def validate_submission_ready_for_grading(submission):
-    if has_pending_approvals(submission.assignment):
-        raise SubmissionNotReadyError(REVIEW_REQUIRED)
-    questions, _, _, _ = assignment_readiness(submission.assignment)
-
-    if not questions:
-        raise SubmissionNotReadyError("Add question parts before grading submissions.")
-
-    missing_reference_answers = []
-    missing_rubric = []
-    for question in questions:
-        if not question.text.strip() or question.max_marks is None or question.max_marks <= 0:
-            raise SubmissionNotReadyError(
-                f"Set positive total marks for {question.display_label} before grading."
-            )
-        criteria = list(question.rubric_criteria.all())
-        if criteria and (
-            any(
-                criterion.max_points <= 0 or not criterion.description.strip()
-                for criterion in criteria
-            )
-            or sum(criterion.max_points for criterion in criteria) != question.max_marks
-        ):
-            raise SubmissionNotReadyError(
-                f"Rubric points for {question.display_label} must total {question.max_marks} marks before grading."
-            )
-        try:
-            if not question.reference_answer.answer_text.strip():
-                raise ReferenceAnswer.DoesNotExist
-            question.reference_answer
-        except ReferenceAnswer.DoesNotExist:
-            missing_reference_answers.append(question.part_key)
-        if not question.rubric_criteria.exists():
-            missing_rubric.append(question.part_key)
-
-    if missing_reference_answers:
-        raise SubmissionNotReadyError(
-            "Missing reference answers for: " + ", ".join(missing_reference_answers)
-        )
-
-    if missing_rubric:
-        raise SubmissionNotReadyError("Missing rubric criteria for: " + ", ".join(missing_rubric))
-
-    return questions
+def validate_submission_ready_for_grading(submission, parts=None):
+    ready = assignment_readiness(submission.assignment, parts)
+    if not ready.can_grade:
+        raise SubmissionNotReadyError(" ".join(issue.message for issue in ready.issues))
 
 
 @transaction.atomic
@@ -178,9 +93,10 @@ def finalize_submission(submission):
     submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
     if submission.grading_status == StudentSubmission.GradingStatus.GRADING:
         raise SubmissionGradingInProgressError("Wait for grading to finish before finalizing.")
-    questions, marks_ready, _, _ = assignment_readiness(submission.assignment)
+    ready = assignment_readiness(submission.assignment)
+    questions = question_queryset_for_assignment(submission.assignment)
     results = {r.question_part_id: r for r in submission.grading_results.select_for_update()}
-    if not marks_ready or set(results) != {q.pk for q in questions}:
+    if not ready.questions_ready or set(results) != {q.pk for q in questions}:
         raise SubmissionNotReadyError("Enter valid grades for every question before finalizing.")
     for question in questions:
         result = results[question.pk]

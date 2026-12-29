@@ -63,19 +63,19 @@ from .serializers import (
     build_rubric_question_item,
 )
 from .services import saved_work
-from .services.submission_io import (
-    CsvImportError,
-    build_assignment_results_csv_response,
-    parse_submissions_csv,
-)
-from .services.submission_summary import submission_summaries
-from .services.submission_workflow import (
+from .services.review import (
     SubmissionGradingInProgressError,
     SubmissionNotReadyError,
     finalize_submission,
     question_queryset_for_assignment,
     save_grading_review,
 )
+from .services.submission_io import (
+    CsvImportError,
+    build_assignment_results_csv_response,
+    parse_submissions_csv,
+)
+from .services.submission_summary import submission_summaries
 
 
 def normalize_rubric_order(question_part):

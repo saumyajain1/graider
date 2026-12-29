@@ -10,11 +10,11 @@ from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import REVIEW_REQUIRED
-from apps.grading.services.saved_work import impact_version
-from apps.grading.services.submission_workflow import (
+from apps.grading.services.review import (
     SubmissionNotReadyError,
     validate_submission_ready_for_grading,
 )
+from apps.grading.services.saved_work import impact_version
 from config.ai_config import PROMPT_VERSION, ai_configuration
 
 from .models import AIJob
@@ -95,7 +95,7 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
     saved_answers = {}
     if operation == AIJob.Operation.GRADE:
         try:
-            validate_submission_ready_for_grading(submission)
+            validate_submission_ready_for_grading(submission, parts)
         except SubmissionNotReadyError as exc:
             raise ValidationError(str(exc)) from exc
         answers = submission.answer_parts.all()
