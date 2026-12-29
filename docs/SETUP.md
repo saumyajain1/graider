@@ -62,7 +62,8 @@ Install quality dependencies and run checks from the repository root:
 ```sh
 python -m pip install -r backend/requirements-dev.txt
 npm ci
-npm run check
+python -m pip check
+make check
 npm run test --prefix frontend
 npm run build --prefix frontend
 ```
@@ -70,13 +71,21 @@ npm run build --prefix frontend
 `npm run format` applies formatting. Docker must run for Dockerfile/workflow linters. Run backend tests against local SQLite without cloud credentials:
 
 ```sh
-DATABASE_URL= DJANGO_DEBUG=true AWS_ENDPOINT_URL_S3= AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= \
-  OPENAI_API_KEY= python backend/manage.py test apps config
+export PYTHON_DOTENV_DISABLED=1 DJANGO_DEBUG=true DJANGO_SECRET_KEY=local-disposable-tests
+export AWS_ENDPOINT_URL_S3= AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= OPENAI_API_KEY=
+export RUN_DIR="$(mktemp -d)"
+export GRAIDER_AI_WAKE_SOCKET="$RUN_DIR/jobs.sock"
+cd backend
+DATABASE_URL= python manage.py test --noinput
+export DATABASE_URL="${TEST_DATABASE_URL:?Set TEST_DATABASE_URL to a disposable local PostgreSQL database}"
+python manage.py test --noinput
+python manage.py makemigrations --check --dry-run
+python manage.py spectacular --validate --fail-on-warn --file "$RUN_DIR/openapi.yaml"
 ```
 
-PostgreSQL-specific concurrency tests require a disposable PostgreSQL database; see [benchmarks](BENCHMARKS.md#reproduce-the-current-checks). No test command should point to the production database.
+Run both databases. SQLite skips the row-lock and concurrency cases. Use a local PostgreSQL role that can create test databases. Never point verification at a deployment. The [historical benchmarks](BENCHMARKS.md#reproduction) retain their original measurements. To reproduce the process checks now, run `python manage.py test apps.ai_jobs.tests.test_processes --noinput` from `backend/`. Other per-app labels also use `tests.test_*`. The [route contract](../backend/config/tests/test_routes.py) checks generated methods against Django discovery.
 
-## Deploy on Render
+## Deploy on Render## Deploy on Render
 
 The supplied [render.yaml](../render.yaml) describes the service. For manual setup:
 
@@ -230,9 +239,16 @@ Set `GRAIDER_AI_JOBS_ENABLED=false` and restart both processes together to pause
 
 Prefer pausing the current image when diagnosing a fault. Rollback images must support the stored snapshot/prompt/output versions and asynchronous API. Older synchronous images are not compatible rollback targets. Do not force replay by editing snapshots/checkpoints. Closing the browser does not cancel a job, but execution cannot continue while Render itself is stopped.
 
+### Coordinated API release and rollback
+
+1. Ask teachers to save or copy drafts before switching images. Record the current image digest and back up the database and files. Allow running work to finish or enter maintenance and verify that progress remains visible.
+2. Deploy the web server, worker and fingerprinted frontend from one image. Check `/health/`, `/api/schema/`, Swagger, login and a private download. Follow the [breaking route map](API.md). Refresh old tabs before submitting more changes.
+3. Restore AI processing, verify active and paused jobs, then confirm a saved response can publish without a new dispatch. An unknown charge still needs a deliberate retry decision.
+4. For rollback to `4b02f2e`, pause admission, drain newly submitted jobs and switch the complete image back against the same database and uploads. Refresh browser assets again. Verify ownership, progress and file reads before resuming. No reverse migration is needed for this change.
+
 ### Assignment deletion and AI job retention
 
-Start this release with an empty application database. The initial migrations already include the current grading fields and assignment ownership rules. A database that recorded the previous initial migrations will skip them. Use a fresh database or reset a disposable test database before upgrading. Use a disposable database for the verification workflow. Never run deletion tests against a deployment.
+The resource API upgrade from `4b02f2e` uses the same schema, storage paths and supported job versions. Keep the existing database and upload volumes. Databases created with older, incompatible initial migrations require separate planning. Use disposable databases for deletion and recovery tests.
 
 Deleting an assignment removes its submissions, published results and entire AI job tree in one database transaction, even when a worker is waiting for a response. The app schedules deletion of the assignment file, student uploads and original CSV files after commit. A rollback keeps the records and files. A late provider response can settle usage charges but cannot recreate the job. Quota and billing records survive.
 

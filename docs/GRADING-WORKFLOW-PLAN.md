@@ -1,4 +1,6 @@
-# Graider grading workflow improvements
+# Graider grading workflow improvements (historical)
+
+This document records the original proposal. See [Grading](GRADING.md) for current behavior and [API migration](API.md) for the supported endpoints.
 
 This plan covers how teachers prepare assignments, grade submissions, and review results. Graider will process typed and legibly handwritten PDFs in one extraction pass per document, with separate upload limits for assignments and submissions. Teachers will be able to edit extracted text and preview math formatted with LaTeX.
 

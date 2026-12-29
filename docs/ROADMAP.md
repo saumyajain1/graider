@@ -2,6 +2,8 @@
 
 This roadmap records unresolved limitations and proposed features for the current checkout. Listed changes are not yet implemented; priorities can change as the demo evolves.
 
+The [resource API migration](API.md), server-side readiness checks, and version checks for manual edits are complete. Changes to scoring policy, review flags and batch finalization remain separate work.
+
 ## Review student answers before grading
 
 Today **Grade** reads and scores a submission in one action. Add an optional **Extract answers** action for teachers who want to check handwriting and question matches first. Save corrections under each question. Reuse saved answers for scoring so the teacher pays for extraction once. Keep one-click grading available.
