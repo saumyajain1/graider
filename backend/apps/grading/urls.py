@@ -4,7 +4,7 @@ from .api.commands import ClassGradeView, SubmissionGradeView
 from .api.reference_answers import (
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
-    ReferenceAnswerListCreateView,
+    ReferenceAnswerListView,
 )
 from .api.review import (
     GradeView,
@@ -18,7 +18,7 @@ from .api.rubrics import (
     RubricCriterionCreateView,
     RubricCriterionDetailView,
     RubricGenerateView,
-    RubricListCreateView,
+    RubricListView,
 )
 from .api.submissions import (
     AssignmentExportCsvView,
@@ -46,7 +46,7 @@ urlpatterns = [
     ),
     path(
         "assignments/<int:assignment_id>/reference-answers",
-        ReferenceAnswerListCreateView.as_view(),
+        ReferenceAnswerListView.as_view(),
         name="reference-answer-list",
     ),
     path(
@@ -61,7 +61,7 @@ urlpatterns = [
     ),
     path(
         "assignments/<int:assignment_id>/rubric",
-        RubricListCreateView.as_view(),
+        RubricListView.as_view(),
         name="rubric-list",
     ),
     path(

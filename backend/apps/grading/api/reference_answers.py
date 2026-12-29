@@ -18,7 +18,7 @@ from ..models import (
 from ..services.review import (
     question_queryset_for_assignment,
 )
-from .scope import TeacherScopedArtifactView
+from .scope import StrictWriteFields, TeacherScopedArtifactView
 
 
 def require_content(value):
@@ -26,7 +26,7 @@ def require_content(value):
         raise serializers.ValidationError("Enter readable text.")
 
 
-class ReferenceAnswerWriteSerializer(serializers.ModelSerializer):
+class ReferenceAnswerWriteSerializer(StrictWriteFields, serializers.ModelSerializer):
     answer_text = serializers.CharField(
         trim_whitespace=False, validators=[validate_math, require_content]
     )
@@ -66,7 +66,7 @@ def build_reference_answer_item(question_part: QuestionPart):
     }
 
 
-class TargetQuestionSerializer(serializers.Serializer):
+class TargetQuestionSerializer(StrictWriteFields, serializers.Serializer):
     question_part_id = serializers.IntegerField(required=False, allow_null=True)
 
 
@@ -83,7 +83,7 @@ class ArtifactGenerationSerializer(TargetQuestionSerializer):
         response=ReferenceAnswerItemSerializer(many=True),
     ),
 )
-class ReferenceAnswerListCreateView(TeacherScopedArtifactView):
+class ReferenceAnswerListView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         items = [

@@ -40,7 +40,7 @@ export function AssignmentSubmissionsPage() {
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
   const jobs = useAIJobs()
-  const { protect, dialog } = useSavedWorkConfirmation()
+  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
   const batchJob = jobs.find('grade_batch', assignmentId)
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [manualForm, setManualForm] = useState({
@@ -278,6 +278,7 @@ export function AssignmentSubmissionsPage() {
                     jobs.hasOperation('grade_submission', assignmentId)
                   }
                   aria-label="Regrade class"
+                  onClickCapture={rememberTrigger}
                   onClick={() => gradeAllMutation.mutate(true)}
                 >
                   Regrade
@@ -594,6 +595,7 @@ export function AssignmentSubmissionsPage() {
                     job={jobs.forSubmission(submission.id)}
                     aria-label={`${submission.has_grades ? 'Regrade' : 'Grade'} ${submission.student_name} with AI`}
                     busy={busy}
+                    onClickCapture={rememberTrigger}
                     disabled={
                       drafts.isSaving ||
                       createMutation.isPending ||

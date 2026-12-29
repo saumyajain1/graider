@@ -19,9 +19,7 @@ def live_parts(assignment, parts=None):
             p.text,
             p.max_marks,
             p.display_order,
-            getattr(p.reference_answer, "answer_text", None)
-            if hasattr(p, "reference_answer")
-            else None,
+            getattr(getattr(p, "reference_answer", None), "answer_text", None),
             tuple(
                 Criterion(c.id, c.title, c.description, c.max_points)
                 for c in p.rubric_criteria.all()

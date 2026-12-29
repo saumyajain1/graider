@@ -74,7 +74,7 @@ function MappedAnswerEditor({
       setCorrection(null)
     },
   })
-  const { protect, dialog } = useSavedWorkConfirmation()
+  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
   const grade = useMutation({
     mutationFn: () => protect((version) => gradeSubmission(submissionId, true, version, answer)),
     onSuccess: (job) => {
@@ -141,6 +141,7 @@ function MappedAnswerEditor({
             type="button"
             disabled={busy || drafts.hasChanges}
             className="rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 font-semibold text-fuchsia-900 disabled:opacity-50"
+            onClickCapture={rememberTrigger}
             onClick={() => grade.mutate()}
           >
             Regrade

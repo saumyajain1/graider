@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from common.math_text import validate_math
 from common.uploads import (
     check_text_length,
@@ -30,16 +28,16 @@ from ..services.review import (
     question_queryset_for_assignment,
     save_grading_review,
 )
-from ..services.scoring import criterion_snapshots
+from ..services.scoring import criterion_snapshots, criterion_total
 from .reference_answers import (
     build_reference_answer_item,
 )
 from .rubrics import RubricQuestionSerializer, build_rubric_question_item
-from .scope import TeacherScopedArtifactView
+from .scope import StrictWriteFields, TeacherScopedArtifactView
 from .submissions import StudentSubmissionSerializer
 
 
-class MappedAnswerEditSerializer(serializers.Serializer):
+class MappedAnswerEditSerializer(StrictWriteFields, serializers.Serializer):
     answer_text = serializers.CharField(
         allow_blank=True, trim_whitespace=False, validators=[validate_math]
     )
@@ -110,7 +108,7 @@ class GradingResultSerializer(serializers.ModelSerializer):
         )
 
 
-class CriterionReviewSerializer(serializers.Serializer):
+class CriterionReviewSerializer(StrictWriteFields, serializers.Serializer):
     criterion_id = serializers.IntegerField()
     score = serializers.DecimalField(
         max_digits=6, decimal_places=2, allow_null=True, min_value=0, required=False
@@ -122,10 +120,10 @@ class CriterionReviewSerializer(serializers.Serializer):
 
 class GradeConflict(APIException):
     status_code = 409
-    default_detail = "The grade changed. Reload before saving."
+    default_detail = {"code": "stale_grade", "detail": "The grade changed. Reload before saving."}
 
 
-class GradingResultReviewSerializer(serializers.Serializer):
+class GradingResultReviewSerializer(StrictWriteFields, serializers.Serializer):
     grade_updated_at = serializers.DateTimeField(allow_null=True)
     criterion_results = CriterionReviewSerializer(many=True, required=False, allow_empty=False)
     score = serializers.DecimalField(
@@ -158,19 +156,18 @@ class GradingResultReviewSerializer(serializers.Serializer):
                     {"score": "Edit rubric criterion scores; the question total is calculated."}
                 )
             return attrs
-        rows = [
-            dict(row)
-            for row in (
-                result.criterion_results
-                or criterion_snapshots(
-                    next(
-                        p
-                        for p in live_parts(result.question_part.assignment)
-                        if p.id == result.question_part_id
-                    )
-                )
+        snapshot = result.criterion_results or criterion_snapshots(
+            next(
+                p
+                for p in live_parts(result.question_part.assignment)
+                if p.id == result.question_part_id
             )
-        ]
+        )
+        try:
+            criterion_total(snapshot, result.max_score)
+        except ValueError as exc:
+            raise serializers.ValidationError({"criterion_results": str(exc)}) from exc
+        rows = [dict(row) for row in snapshot]
         incoming = {row["criterion_id"]: row for row in attrs["criterion_results"]}
         if (
             len(incoming) != len(attrs["criterion_results"])
@@ -180,29 +177,16 @@ class GradingResultReviewSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"criterion_results": "Include every rubric criterion exactly once."}
             )
-        if (
-            result.max_score <= 0
-            or sum(Decimal(row["max_points"]) for row in rows) != result.max_score
-        ):
-            raise serializers.ValidationError(
-                {"criterion_results": "Set matching question and rubric totals before reviewing."}
-            )
         for row in rows:
             edit = incoming[row["criterion_id"]]
-            score = edit.get("score", Decimal(row["score"]) if row["score"] is not None else None)
-            if score is not None and score > Decimal(row["max_points"]):
-                raise serializers.ValidationError(
-                    {
-                        "criterion_results": f"{row['title'] or 'Criterion'}: score cannot exceed {row['max_points']}."
-                    }
-                )
-            row["score"] = str(score) if score is not None else None
-            row["feedback"] = edit.get("feedback", row["feedback"])
-        total = (
-            sum(Decimal(row["score"]) for row in rows)
-            if all(row["score"] is not None for row in rows)
-            else None
-        )
+            if "score" in edit:
+                row["score"] = str(edit["score"]) if edit["score"] is not None else None
+            if "feedback" in edit:
+                row["feedback"] = edit["feedback"]
+        try:
+            total = criterion_total(rows, result.max_score)
+        except ValueError as exc:
+            raise serializers.ValidationError({"criterion_results": str(exc)}) from exc
         if "score" in attrs and attrs["score"] != total:
             raise serializers.ValidationError({"score": "Total must equal the criterion scores."})
         attrs["criterion_results"] = rows
@@ -282,7 +266,9 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
         answer_text = serializer.validated_data["answer_text"]
         check_text_length(answer_text, settings.GRAIDER_MAX_RESPONSE_CHARS, "Answer text")
         lock_coordinator()
-        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        submission = get_object_or_404(
+            StudentSubmission.objects.select_for_update(), pk=submission.pk
+        )
         if (
             submission.grading_status in ("grading", "finalized")
             or submission.finalized_at
@@ -297,7 +283,10 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
             question_part__part_type="question",
         )
         if part.updated_at != serializer.validated_data["updated_at"]:
-            return Response({"detail": "The answer changed. Reload before saving."}, status=409)
+            return Response(
+                {"code": "stale_answer", "detail": "The answer changed. Reload before saving."},
+                status=409,
+            )
         if answer_text != part.answer_text:
             part.answer_text = answer_text
             part.save(update_fields=("answer_text", "updated_at"))
@@ -323,7 +312,9 @@ class RemovedQuestionNoticeView(TeacherScopedArtifactView):
     @transaction.atomic
     def delete(self, request, submission_id, question_id):
         submission = self.get_submission(submission_id)
-        submission = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+        submission = get_object_or_404(
+            StudentSubmission.objects.select_for_update(), pk=submission.pk
+        )
         submission.removed_questions.pop(str(question_id), None)
         submission.save(update_fields=("removed_questions", "updated_at"))
         return Response(status=204)
@@ -402,7 +393,7 @@ class SubmissionReopenView(TeacherScopedArtifactView):
     def post(self, request, submission_id):
         lock_coordinator()
         owned = self.get_submission(submission_id)
-        student = StudentSubmission.objects.select_for_update().get(pk=owned.pk)
+        student = get_object_or_404(StudentSubmission.objects.select_for_update(), pk=owned.pk)
         if student.grading_status != StudentSubmission.GradingStatus.FINALIZED:
             return Response({"detail": "Only finalized submissions can be reopened."}, status=409)
         student.grading_status = StudentSubmission.GradingStatus.REVIEWED

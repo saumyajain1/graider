@@ -7,6 +7,7 @@ from apps.assignments.models import QuestionPart
 from apps.assignments.readiness import assignment_readiness
 
 from ..models import StudentSubmission
+from .scoring import criterion_total
 
 
 class SubmissionNotReadyError(ValueError):
@@ -114,15 +115,8 @@ def finalize_submission(submission):
         if result.criterion_results:
             rows = result.criterion_results
             try:
-                totals = [Decimal(str(row["score"])) for row in rows]
-                maxima = [Decimal(str(row["max_points"])) for row in rows]
-                valid = all(
-                    v.is_finite() and m.is_finite() and m > 0 and 0 <= v <= m
-                    for v, m in zip(totals, maxima)
-                )
-                valid = valid and len({row["criterion_id"] for row in rows}) == len(rows)
-                valid = valid and sum(maxima) == question.max_marks and sum(totals) == score
-            except (KeyError, ValueError, ArithmeticError, TypeError):
+                valid = criterion_total(rows, question.max_marks) == score
+            except ValueError:
                 valid = False
             if not valid:
                 raise SubmissionNotReadyError("Complete every rubric score before finalizing.")

@@ -32,6 +32,7 @@ function graded() {
     {
       question_part_id: 3,
       max_score: '5.00',
+      updated_at: '2026-10-01T12:00:00Z',
       feedback: 'Feedback',
       score: '0.00',
       criterion_results: [
@@ -107,4 +108,10 @@ test('review loads partial work and accepts an answer cleared by the teacher', (
   assert.equal(isSubmissionGrading(review), true)
   answer.extraction_status = 'unknown'
   assert.equal(isSubmissionGrading(review), false)
+})
+
+test('a missing grade version cannot be mistaken for a new manual grade', () => {
+  const data = graded()
+  delete data.grading_results[0].updated_at
+  assert.equal(isSubmissionGrading(data), false)
 })

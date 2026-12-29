@@ -4,11 +4,11 @@ from rest_framework import serializers
 
 
 class APIErrorSerializer(serializers.Serializer):
+    code = serializers.CharField(required=False)
     detail = serializers.CharField()
 
 
 class SavedWorkConflictSerializer(APIErrorSerializer):
-    code = serializers.CharField(required=False)
     student_count = serializers.IntegerField(required=False)
     grade_count = serializers.IntegerField(required=False)
     teacher_count = serializers.IntegerField(required=False)

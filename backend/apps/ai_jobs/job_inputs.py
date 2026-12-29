@@ -59,12 +59,19 @@ def pdf_input(field, enabled, label):
     return field.name
 
 
-def capture_inputs(assignment, operation, options, submission=None, configuration=None):
-    parts = list(
+def setup_parts(assignment):
+    return list(
         assignment.question_parts.select_related("reference_answer")
         .prefetch_related("rubric_criteria")
         .order_by("display_order", "id")
     )
+
+
+def capture_inputs(
+    assignment, operation, options, submission=None, configuration=None, *, parts=None
+):
+    if parts is None:
+        parts = setup_parts(assignment)
     if operation != AIJob.Operation.QUESTIONS and any(part.approval_pending for part in parts):
         raise ValidationError(REVIEW_REQUIRED)
     questions = [part for part in parts if part.part_type == QuestionPart.PartType.QUESTION]
@@ -91,7 +98,9 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
         raise ValidationError("Add scored questions before generating answers or rubrics.")
     question_id = options.get("question_part_id")
     if question_id and not any(part.id == question_id for part in questions):
-        raise ValidationError("Choose a scored question from this assignment.")
+        raise ValidationError(
+            {"code": "invalid_scope", "detail": "Choose a scored question from this assignment."}
+        )
     saved_answers = {}
     if operation == AIJob.Operation.GRADE:
         try:
@@ -111,17 +120,28 @@ def capture_inputs(assignment, operation, options, submission=None, configuratio
         if question_id:
             target = saved_answers.get(str(question_id))
             if not target or target["updated_at"] != options.get("answer_updated_at"):
-                raise ValidationError("Reload and review the current answer before regrading.")
+                raise ValidationError(
+                    {
+                        "code": "stale_answer" if target else "missing_mapping",
+                        "detail": "Reload and review the current answer before regrading.",
+                    }
+                )
             if not submission.grading_results.filter(question_part_id=question_id).exists():
                 raise ValidationError("Grade the submission before regrading a question.")
         elif saved_answers:
             if set(saved_answers) != {str(q.id) for q in questions}:
                 raise ValidationError(
-                    "The saved answers no longer match all questions. Review the assignment before regrading."
+                    {
+                        "code": "missing_mapping",
+                        "detail": "The saved answers no longer match all questions. Review the assignment before regrading.",
+                    }
                 )
         elif submission.grading_results.exists() and options.get("regrade"):
             raise ValidationError(
-                "This submission has no saved mapping. Review the existing grades before proceeding."
+                {
+                    "code": "missing_mapping",
+                    "detail": "This submission has no saved mapping. Review the existing grades before proceeding.",
+                }
             )
         elif submission.response_file and submission.response_file.name.lower().endswith(".pdf"):
             pdf_key = pdf_input(

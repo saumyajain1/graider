@@ -22,7 +22,7 @@ from ..services.review import (
     question_queryset_for_assignment,
 )
 from .reference_answers import ArtifactGenerationSerializer, require_content
-from .scope import TeacherScopedArtifactView
+from .scope import StrictWriteFields, TeacherScopedArtifactView
 
 
 class RubricCriterionWriteSerializer(serializers.ModelSerializer):
@@ -94,7 +94,7 @@ class RubricQuestionSerializer(serializers.Serializer):
     criteria = RubricCriterionResponseSerializer(many=True)
 
 
-class RubricCriterionCreateSerializer(serializers.Serializer):
+class RubricCriterionCreateSerializer(StrictWriteFields, serializers.Serializer):
     title = serializers.CharField(max_length=255, default="", allow_blank=True)
     description = serializers.CharField(
         trim_whitespace=False, validators=[validate_math, require_content]
@@ -145,7 +145,7 @@ def normalize_rubric_order(question_part):
         response=RubricQuestionSerializer(many=True),
     ),
 )
-class RubricListCreateView(TeacherScopedArtifactView):
+class RubricListView(TeacherScopedArtifactView):
     def get(self, request, assignment_id):
         assignment = self.get_assignment(assignment_id)
         items = [

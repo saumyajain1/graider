@@ -27,6 +27,45 @@ def criterion_snapshots(question):
     ]
 
 
+def criterion_total(rows, maximum: Decimal) -> Decimal | None:
+    """Validate saved allocations and scores, retaining incomplete manual grades."""
+    total = allocated = Decimal(0)
+    missing = False
+    ids = set()
+    try:
+        for row in rows:
+            key = row["criterion_id"]
+            limit = Decimal(str(row["max_points"]))
+            if (
+                type(key) is not int
+                or key in ids
+                or not limit.is_finite()
+                or limit <= 0
+                or limit != limit.quantize(Decimal("0.01"))
+            ):
+                raise ValueError
+            ids.add(key)
+            allocated += limit
+            if row["score"] is None:
+                missing = True
+                continue
+            score = Decimal(str(row["score"]))
+            if (
+                not score.is_finite()
+                or not 0 <= score <= limit
+                or score != score.quantize(Decimal("0.01"))
+            ):
+                raise ValueError
+            total += score
+        if not ids or allocated != maximum:
+            raise ValueError
+    except (ArithmeticError, TypeError, KeyError, ValueError) as exc:
+        raise ValueError(
+            "Check the rubric allocations and enter scores within each maximum."
+        ) from exc
+    return None if missing else total
+
+
 def validate_criterion_grades(question, grade):
     rows = criterion_snapshots(question)
     grades = {item.criterion_id: item for item in grade.criteria}
@@ -35,18 +74,16 @@ def validate_criterion_grades(question, grade):
     for row in rows:
         item = grades[row["criterion_id"]]
         score = Decimal(str(item.score))
-        if (
-            not score.is_finite()
-            or score < 0
-            or score > Decimal(row["max_points"])
-            or score != score.quantize(Decimal("0.01"))
-            or not item.feedback.strip()
-        ):
+        if not item.feedback.strip():
             raise LLMGenerationError("AI returned invalid rubric criterion marks or feedback.")
         row.update(
             score=str(score),
             feedback=item.feedback,
         )
+    try:
+        criterion_total(rows, Decimal(question.max_marks))
+    except ValueError as exc:
+        raise LLMGenerationError("AI returned invalid rubric criterion marks or feedback.") from exc
     return rows
 
 

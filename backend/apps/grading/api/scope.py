@@ -13,6 +13,19 @@ from ..models import (
 )
 
 
+class StrictWriteFields:
+    """Reject obsolete targets and read-only fields instead of silently ignoring them."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            extra = set(data) - {name for name, field in self.fields.items() if not field.read_only}
+            if extra:
+                raise ValidationError(
+                    {key: "Unsupported field. Refresh outdated tabs." for key in extra}
+                )
+        return super().to_internal_value(data)
+
+
 class TeacherScopedArtifactView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [JSONParser]

@@ -18,6 +18,7 @@ from apps.grading.models import (
 )
 from apps.grading.services.review import calculate_submission_total
 from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
+from apps.grading.services.scoring import criterion_total
 
 from .job_inputs import capture_inputs, inputs_unchanged
 from .models import AIJob
@@ -173,7 +174,7 @@ def publish(job):
         )
         result.max_score = maximum
         result.criterion_results = data["criteria"]
-        result.score = sum(Decimal(row["score"]) for row in result.criterion_results)
+        result.score = criterion_total(result.criterion_results, maximum)
         result.feedback = data["feedback"]
         result.teacher_edited = False
         result.grading_inputs = data["grading_inputs"]

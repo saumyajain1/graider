@@ -17,6 +17,7 @@ from .job_inputs import (
     capture_inputs,
     execution_plan,
     inputs_unchanged,
+    setup_parts,
 )
 from .models import (
     ACTIVE_STATES,
@@ -42,6 +43,9 @@ class JobOptions(TypedDict, total=False):
 class JobConflict(APIException):
     status_code = 409
     default_detail = "Another AI job already covers this target."
+
+    def __init__(self, detail=None, code="job_conflict"):
+        super().__init__({"code": code, "detail": detail or self.default_detail}, code=code)
 
 
 class QueueFull(APIException):
@@ -160,7 +164,9 @@ def replay(owner, key, intent):
     if key:
         job = AIJob.objects.filter(owner=owner, request_key=key).first()
         if job and job.request_fingerprint != intent:
-            raise JobConflict("This idempotency key was used for a different request.")
+            raise JobConflict(
+                "This idempotency key was used for a different request.", "key_reused"
+            )
         return job
     return None
 
@@ -293,7 +299,7 @@ def enqueue_job(
                 raise ValidationError("Too many questions for background grading.")
             for submission in submissions:
                 if submission.grading_status == "grading":
-                    raise JobConflict("This submission is already being graded.")
+                    raise JobConflict("This submission is already being graded.", "active_job")
                 if (
                     submission.grading_status not in ("pending", "failed")
                     and not options["regrade"]
@@ -307,10 +313,16 @@ def enqueue_job(
             ):
                 raise JobConflict("Choose explicit regrading to replace saved grades.")
         configuration = None
+        # The locked assignment has one marking guide for every child in this batch.
+        parts = setup_parts(assignment)
         recipes = []
         for submission in submissions or [None]:
+            if submission is not None:
+                submission.assignment = assignment
             child_operation = AIJob.Operation.GRADE if submissions else operation
-            recipe = capture_inputs(assignment, child_operation, options, submission, configuration)
+            recipe = capture_inputs(
+                assignment, child_operation, options, submission, configuration, parts=parts
+            )
             configuration = recipe["configuration"]
             _, targets = execution_plan(recipe)
             if "impact" in recipe:
@@ -423,7 +435,8 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
             and not confirm_possible_charge
         ):
             raise JobConflict(
-                "A previous request may have been charged. Confirm possible additional charges to retry."
+                "A previous request may have been charged. Confirm possible additional charges to retry.",
+                "possible_charge",
             )
         for child in work:
             snapshot = child.input_snapshot

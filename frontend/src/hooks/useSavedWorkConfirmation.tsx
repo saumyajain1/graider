@@ -1,5 +1,5 @@
 import { regradeImpact } from '../api/impact'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../api/client'
 import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
 import { useConfirmation } from './useConfirmation'
@@ -49,6 +49,17 @@ export function useSavedWorkConfirmation() {
   const confirmation = useConfirmation()
   const [action, setAction] = useState<Action>('delete')
 
+  // A pending command disables the trigger before the dialog opens. Restore focus
+  // after both the dialog closes and React Query releases the button.
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const cancelled = useRef(false)
+  useEffect(() => {
+    const button = trigger.current
+    if (!cancelled.current || confirmation.message || !button || button.disabled) return
+    cancelled.current = false
+    if (document.activeElement === document.body) button.focus()
+  })
+
   async function protect<T>(send: (version?: string) => Promise<T>, unsaved = false): Promise<T> {
     let version: string | undefined
     for (;;) {
@@ -74,6 +85,7 @@ export function useSavedWorkConfirmation() {
         const warning = unsaved ? ' This will also discard unsaved edits.' : ''
         if (!(await confirmation.ask(updated + description + warning))) {
           error.cancelIntent?.()
+          cancelled.current = true
           throw new ApiError('Change cancelled.', 409, { detail: 'Change cancelled.' })
         }
         version = change.version
@@ -84,6 +96,10 @@ export function useSavedWorkConfirmation() {
   const [titleText, confirmLabel] = actions[action]
   return {
     protect,
+    rememberTrigger: (event: React.MouseEvent<HTMLButtonElement>) => {
+      trigger.current = event.currentTarget
+      cancelled.current = false
+    },
     dialog: (
       <ReplacementConfirmation
         confirmation={confirmation}

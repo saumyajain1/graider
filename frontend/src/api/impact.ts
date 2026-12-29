@@ -31,8 +31,9 @@ export function regradeImpact(value: unknown): string | null {
     (students === 1 ? ' student' : ' students') +
     '. Regrading will replace ' +
     grades +
-    ' saved question grades, including ' +
+    (grades === 1 ? ' saved question grade, including ' : ' saved question grades, including ') +
     edits +
-    " teacher-edited grades. Each student's marks and feedback change only after successful grading."
+    (edits === 1 ? ' teacher-edited grade.' : ' teacher-edited grades.') +
+    " Each student's marks and feedback change only after successful grading."
   )
 }
