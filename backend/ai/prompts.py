@@ -1,6 +1,23 @@
-from textwrap import dedent
+"""Historical renderers are append-only. Bind shared fragments at definition time."""
 
-MATH_INSTRUCTIONS = (
+from collections.abc import Callable
+from dataclasses import dataclass
+from textwrap import dedent
+from types import MappingProxyType
+
+from pydantic import BaseModel
+
+from .exceptions import LLMConfigurationError
+from .output_schemas import (
+    GeneratedQuestionGradeSchema,
+    GeneratedQuestionSetSchema,
+    GeneratedReferenceAnswerSchema,
+    GeneratedRubricSchema,
+    SubmissionAnswerMappingSchema,
+)
+
+BASELINE_VERSION = 3
+MATH_V3 = (
     r" Use plain text for ordinary arithmetic. Use LaTeX for stacked fractions, roots "
     r"and multi-line derivations. Use balanced \( ... \) inline and \[ ... \] for display "
     r"math, never dollar delimiters. When mapping student work, preserve mistakes, "
@@ -9,7 +26,8 @@ MATH_INSTRUCTIONS = (
 )
 
 
-def questions(assignment, source):
+def questions_v3(assignment, pdf_key, *, math=MATH_V3):
+    source = "Read all pages of the attached PDF." if pdf_key else assignment.raw_assignment_text
     return dict(
         system_prompt=dedent(
             """
@@ -28,12 +46,14 @@ def questions(assignment, source):
             for uncertainty_reason. Never invent missing content or answer the questions.
             """
         ).strip()
-        + MATH_INSTRUCTIONS,
+        + math,
         user_prompt=f"Assignment title: {assignment.title}\nCourse: {assignment.course_name}\n\nSource:\n{source}",
     )
 
 
-def reference(assignment, question_part, question_label, shared_context):
+def reference_v3(assignment, question_part, *, math=MATH_V3):
+    question_label = question_part.display_label
+    shared_context = question_part.shared_context
     return dict(
         system_prompt=dedent(
             """
@@ -42,7 +62,7 @@ def reference(assignment, question_part, question_label, shared_context):
             Keep it structured, focused, and proportional to the available marks.
             """
         ).strip()
-        + MATH_INSTRUCTIONS,
+        + math,
         user_prompt=(
             f"Assignment title: {assignment.title}\n"
             f"Course: {assignment.course_name or 'Not provided'}\n"
@@ -59,7 +79,9 @@ def reference(assignment, question_part, question_label, shared_context):
     )
 
 
-def rubric(question_part, question_label, shared_context, reference_answer_text):
+def rubric_v3(question_part, reference_answer_text, *, math=MATH_V3):
+    question_label = question_part.display_label
+    shared_context = question_part.shared_context
     return dict(
         system_prompt=dedent(
             """
@@ -69,7 +91,7 @@ def rubric(question_part, question_label, shared_context, reference_answer_text)
             The sum of all criterion points must equal the question max marks exactly.
             """
         ).strip()
-        + MATH_INSTRUCTIONS,
+        + math,
         user_prompt=(
             f"Question label: {question_label}\n"
             f"Internal key: {question_part.part_key}\n"
@@ -87,7 +109,19 @@ def rubric(question_part, question_label, shared_context, reference_answer_text)
     )
 
 
-def mapping(assignment, question_listing, submission_text):
+def mapping_v3(assignment, question_parts, submission_text, *, math=MATH_V3):
+    question_listing = "\n".join(
+        dedent(
+            f"""
+            - internal_key={question.part_key}
+              source_label={question.display_label}
+              text={question.text}
+              shared_context={question.shared_context or "None"}
+            """
+        ).strip()
+        for question in question_parts
+    )
+
     return dict(
         system_prompt=dedent(
             """
@@ -110,7 +144,7 @@ def mapping(assignment, question_listing, submission_text):
             Otherwise set extraction_reason to null. Keep uncertainty separate from student text.
             """
         ).strip()
-        + MATH_INSTRUCTIONS,
+        + math,
         user_prompt=(
             f"Assignment title: {assignment.title}\n"
             "Question parts:\n"
@@ -122,9 +156,10 @@ def mapping(assignment, question_listing, submission_text):
     )
 
 
-def grading(
-    question_part, shared_context, reference_answer_text, rubric_text, extracted_answer_text
+def grading_v3(
+    question_part, reference_answer_text, rubric_text, extracted_answer_text, *, math=MATH_V3
 ):
+    shared_context = question_part.shared_context
     return dict(
         system_prompt=dedent(
             """
@@ -137,7 +172,7 @@ def grading(
             Question and submission totals are calculated from the criterion scores by the app.
             """
         ).strip()
-        + MATH_INSTRUCTIONS,
+        + math,
         user_prompt=(
             f"Grading instructions: {question_part.instructions or 'None'}\n"
             f"Question label: {question_part.display_label}\n"
@@ -160,3 +195,31 @@ def grading(
             f"{extracted_answer_text}"
         ),
     )
+
+
+@dataclass(frozen=True)
+class Prompt:
+    render: Callable[..., dict[str, str]]
+    schema_id: str
+    response_format: type[BaseModel]
+
+
+REGISTRY = MappingProxyType(
+    {
+        ("question_generation", 3): Prompt(
+            questions_v3, "questions.v1", GeneratedQuestionSetSchema
+        ),
+        ("reference_answer", 3): Prompt(
+            reference_v3, "reference.v1", GeneratedReferenceAnswerSchema
+        ),
+        ("rubric_generation", 3): Prompt(rubric_v3, "rubric.v1", GeneratedRubricSchema),
+        ("answer_mapping", 3): Prompt(mapping_v3, "mapping.v1", SubmissionAnswerMappingSchema),
+        ("submission_grading", 3): Prompt(grading_v3, "grade.v1", GeneratedQuestionGradeSchema),
+    }
+)
+
+
+def get_prompt(operation: str, version: int) -> Prompt:
+    if type(version) is not int or (operation, version) not in REGISTRY:
+        raise LLMConfigurationError("Unsupported task or prompt version.")
+    return REGISTRY[operation, version]

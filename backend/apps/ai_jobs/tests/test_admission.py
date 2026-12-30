@@ -31,6 +31,7 @@ from ..models import AIJob, AIJobAttempt, AIJobCoordinator, AIJobStep, AIJobTarg
 class JobFixtures:
     def setUp(self):
         super().setUp()
+        self.enterContext(patch.dict("os.environ", OPENAI_API_KEY="synthetic-test-key"))
         AIJobCoordinator.objects.get_or_create(pk=1)
         self.owner = get_user_model().objects.create_user(
             email="jobs@example.test", password="JobTest2026!"

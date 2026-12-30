@@ -3,17 +3,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from textwrap import dedent
 
 from . import prompts
 from .exceptions import LLMGenerationError
-from .output_schemas import (
-    GeneratedQuestionGradeSchema,
-    GeneratedQuestionSetSchema,
-    GeneratedReferenceAnswerSchema,
-    GeneratedRubricSchema,
-    SubmissionAnswerMappingSchema,
-)
 
 
 @dataclass(frozen=True)
@@ -175,35 +167,44 @@ def build_shared_context(question_part: Part, parts: list[Part]):
     return "\n\n".join(blocks)
 
 
-def generate_question_parts(assignment: AssignmentInput, *, service, pdf_key=None):
-    source = "Read all pages of the attached PDF." if pdf_key else assignment.raw_assignment_text
+def _parse(service, operation, version, *inputs, pdf_key=None):
+    prompt = prompts.get_prompt(operation, version)
     return service.parse(
-        operation="question_generation",
+        operation=operation,
         pdf_key=pdf_key,
-        response_format=GeneratedQuestionSetSchema,
-        **prompts.questions(assignment, source),
+        response_format=prompt.response_format,
+        **prompt.render(*inputs),
     )
 
 
-def generate_reference_answer(assignment: AssignmentInput, question_part: Part, *, service):
-    shared_context = question_part.shared_context
-    question_label = question_part.display_label
-    return service.parse(
-        operation="reference_answer",
-        response_format=GeneratedReferenceAnswerSchema,
-        **prompts.reference(assignment, question_part, question_label, shared_context),
+def generate_question_parts(
+    assignment: AssignmentInput, *, service, pdf_key=None, prompt_version=prompts.BASELINE_VERSION
+):
+    return _parse(
+        service, "question_generation", prompt_version, assignment, pdf_key, pdf_key=pdf_key
     )
 
 
-def generate_rubric_criteria(question_part: Part, reference_answer_text: str, *, service):
-    shared_context = question_part.shared_context
-    question_label = question_part.display_label
-    parsed = service.parse(
-        operation="rubric_generation",
-        response_format=GeneratedRubricSchema,
-        **prompts.rubric(question_part, question_label, shared_context, reference_answer_text),
-    )
+def generate_reference_answer(
+    assignment: AssignmentInput,
+    question_part: Part,
+    *,
+    service,
+    prompt_version=prompts.BASELINE_VERSION,
+):
+    return _parse(service, "reference_answer", prompt_version, assignment, question_part)
 
+
+def generate_rubric_criteria(
+    question_part: Part,
+    reference_answer_text: str,
+    *,
+    service,
+    prompt_version=prompts.BASELINE_VERSION,
+):
+    parsed = _parse(
+        service, "rubric_generation", prompt_version, question_part, reference_answer_text
+    )
     validate_generated_rubric(question_part, parsed)
     return parsed
 
@@ -229,25 +230,17 @@ def map_submission_answers(
     question_parts: list[Part],
     *,
     service,
+    prompt_version=prompts.BASELINE_VERSION,
     pdf_key=None,
 ):
-    question_listing = "\n".join(
-        dedent(
-            f"""
-            - internal_key={question.part_key}
-              source_label={question.display_label}
-              text={question.text}
-              shared_context={question.shared_context or "None"}
-            """
-        ).strip()
-        for question in question_parts
-    )
-
-    return service.parse(
-        operation="answer_mapping",
+    return _parse(
+        service,
+        "answer_mapping",
+        prompt_version,
+        assignment,
+        question_parts,
+        submission_text,
         pdf_key=pdf_key,
-        response_format=SubmissionAnswerMappingSchema,
-        **prompts.mapping(assignment, question_listing, submission_text),
     )
 
 
@@ -258,13 +251,14 @@ def grade_question_part(
     extracted_answer_text: str,
     *,
     service,
+    prompt_version=prompts.BASELINE_VERSION,
 ):
-    shared_context = question_part.shared_context
-
-    return service.parse(
-        operation="submission_grading",
-        response_format=GeneratedQuestionGradeSchema,
-        **prompts.grading(
-            question_part, shared_context, reference_answer_text, rubric_text, extracted_answer_text
-        ),
+    return _parse(
+        service,
+        "submission_grading",
+        prompt_version,
+        question_part,
+        reference_answer_text,
+        rubric_text,
+        extracted_answer_text,
     )

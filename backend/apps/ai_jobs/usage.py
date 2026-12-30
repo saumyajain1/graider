@@ -12,6 +12,7 @@ from apps.grading.models import LLMQuotaLock, LLMUsage
 
 from .job_management import lock_coordinator
 from .models import ACTIVE_STATES, RETRYABLE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
+from .recipes import frozen_task
 
 
 class LLMQuotaExceeded(Exception):
@@ -190,6 +191,10 @@ class RecipeService:
 
     def parse(self, **kwargs):
         operation = kwargs["operation"]
+        config = frozen_task(self.step.job.input_snapshot, operation)
+        response_format = config.prompt(operation).response_format
+        if kwargs["response_format"] is not response_format:
+            raise ValueError("Unexpected response schema for this job.")
         # Revalidate domain constraints on replay; never repeat a saved provider response.
         cached = (
             self.step.attempts.filter(
@@ -199,15 +204,15 @@ class RecipeService:
             .first()
         )
         if cached and cached.output:
-            return kwargs["response_format"].model_validate(cached.output)
-        config = self.step.job.input_snapshot["configuration"][operation]
+            return response_format.model_validate(cached.output)
         kwargs.update(
             user=self.step.job.owner,
-            model=config["model"],
-            reasoning_effort=config["reasoning_effort"],
+            model=config.model,
+            reasoning_effort=config.reasoning_effort,
+            max_output_tokens=config.max_output_tokens,
             accounting=AttemptAccounting(self.step, self.token),
         )
-        provider = OpenAIChatService(client=self.client)
+        provider = OpenAIChatService(client=self.client, timeout_seconds=config.timeout_seconds)
         try:
             return provider.parse(**kwargs)
         finally:

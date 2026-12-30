@@ -2,6 +2,7 @@
 
 from typing import TypedDict
 
+from ai.exceptions import LLMConfigurationError
 from common.confirmation import ConfirmationRequired, check_impact
 from common.fingerprints import fingerprint
 from django.conf import settings
@@ -13,7 +14,6 @@ from apps.assignments.models import Assignment
 from apps.grading.models import GradingResult, StudentSubmission
 
 from .job_inputs import (
-    SNAPSHOT_VERSION,
     capture_inputs,
     execution_plan,
     inputs_unchanged,
@@ -30,6 +30,7 @@ from .models import (
     JobState,
 )
 from .notifications import notify_worker
+from .recipes import freeze, supported
 
 
 class JobOptions(TypedDict, total=False):
@@ -113,6 +114,7 @@ def create_job(
         request_key=key,
         request_fingerprint=intent,
         input_snapshot=snapshot,
+        version=snapshot["snapshot_version"],
         input_fingerprint=fingerprint(snapshot),
         total_steps=len(steps),
     )
@@ -312,7 +314,7 @@ def enqueue_job(
                 and GradingResult.objects.filter(submission__in=submissions).exists()
             ):
                 raise JobConflict("Choose explicit regrading to replace saved grades.")
-        configuration = None
+        configuration = {}
         # The locked assignment has one marking guide for every child in this batch.
         parts = setup_parts(assignment)
         recipes = []
@@ -320,10 +322,13 @@ def enqueue_job(
             if submission is not None:
                 submission.assignment = assignment
             child_operation = AIJob.Operation.GRADE if submissions else operation
-            recipe = capture_inputs(
-                assignment, child_operation, options, submission, configuration, parts=parts
-            )
-            configuration = recipe["configuration"]
+            recipe = capture_inputs(assignment, child_operation, options, submission, parts=parts)
+            try:
+                freeze(recipe, configuration)
+            except LLMConfigurationError:
+                raise WorkerUnavailable(
+                    "AI is temporarily unavailable. Check the deployment configuration."
+                ) from None
             _, targets = execution_plan(recipe)
             if "impact" in recipe:
                 action = "replace" if operation == AIJob.Operation.QUESTIONS else "regenerate"
@@ -334,9 +339,8 @@ def enqueue_job(
         if options.get("regrade"):
             confirm_regrade(intent, recipes, confirmation_version, options.get("question_part_id"))
         if operation == AIJob.Operation.BATCH:
-            batch_snapshot = capture_inputs(
-                assignment, operation, options, configuration=configuration
-            )
+            batch_snapshot = capture_inputs(assignment, operation, options, parts=parts)
+            freeze(batch_snapshot, configuration)
             batch_snapshot["submission_ids"] = [submission.id for submission in submissions]
             parent = create_job(
                 owner, assignment, operation, batch_snapshot, key=request_key, intent=intent
@@ -423,7 +427,7 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
         )
         if not work:
             raise JobConflict("There are no unfinished child jobs to resume.")
-        if any(child.version != SNAPSHOT_VERSION for child in [job, *work]):
+        if not supported(job) or any(not supported(child) for child in work if child != job):
             raise JobConflict("This job version is unsupported. Start a new request.")
         if (
             AIJobAttempt.objects.filter(
@@ -451,7 +455,6 @@ def retry_job(*, owner, job_id, confirm_possible_charge=False):
                     child.operation,
                     snapshot["options"],
                     child.submission,
-                    snapshot["configuration"],
                 )
                 if fingerprint(snapshot) != child.input_fingerprint or not inputs_unchanged(
                     snapshot, current

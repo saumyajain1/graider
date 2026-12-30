@@ -164,9 +164,14 @@ class ProcessRecoveryTests(JobFixtures, TransactionTestCase):
         self.run_process("single")
         self.crash("checkpoint")
         self.expire()
-        self.run_process()
+        self.run_process(GRAIDER_AI_PROFILE="openai_mini", OPENAI_GRADING_REASONING_EFFORT="low")
         self.assert_complete(job, 3, questions=2)
         self.assertEqual(job.steps.get(key="map").attempts.count(), 1)
+        self.assertEqual(set(LLMUsage.objects.values_list("model", flat=True)), {"gpt-6-luna"})
+        for result in GradingResult.objects.all():
+            self.assertEqual(
+                result.ai_provenance["submission_grading"]["reasoning_effort"], "medium"
+            )
 
     def test_sigkill_during_publication_rolls_back_all_student_results(self):
         self.make_question("Q2")

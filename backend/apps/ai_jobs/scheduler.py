@@ -18,25 +18,14 @@ from pydantic import ValidationError as SchemaValidationError
 
 from apps.ai_jobs.usage import LLMQuotaExceeded, finish_usage
 from apps.grading.models import LLMUsage
-from config.ai_config import PROMPT_VERSION
 from config.ai_metrics import metric
 
 from .execution import execute_recipe
-from .job_inputs import SNAPSHOT_VERSION, output_schema_version
 from .job_management import clear_job_content, lock_coordinator
 from .models import ACTIVE_STATES, AIJob, AIJobAttempt, AIJobStep, JobState
 from .publish_results import inputs_match, lock_inputs, publish
+from .recipes import supported
 from .usage import ClaimLost, RecipeService, assert_claim
-
-
-def supported(job):
-    snapshot = job.input_snapshot
-    return (
-        job.version == SNAPSHOT_VERSION
-        and snapshot.get("snapshot_version") == SNAPSHOT_VERSION
-        and snapshot.get("prompt_version") == PROMPT_VERSION
-        and snapshot.get("output_schema_version") == output_schema_version(job.operation)
-    )
 
 
 def set_state(job, state, code="", message=""):
@@ -142,7 +131,7 @@ def publish_ready():
                 job,
                 JobState.NEEDS_ATTENTION,
                 "unsupported_version",
-                "This job version is unsupported by this worker.",
+                "This job needs a compatible worker. Cancel it to start a new request.",
             )
         elif not inputs_match(job):
             set_state(
@@ -234,7 +223,7 @@ def claim_next():
                     job,
                     JobState.NEEDS_ATTENTION,
                     "unsupported_version",
-                    "This job version is unsupported by this worker.",
+                    "This job needs a compatible worker. Cancel it to start a new request.",
                 )
                 refresh_parent(job.parent_id)
                 continue

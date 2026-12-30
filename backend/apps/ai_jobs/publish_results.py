@@ -1,10 +1,5 @@
 from decimal import Decimal
 
-from ai.output_schemas import (
-    GeneratedQuestionSetSchema,
-    GeneratedReferenceAnswerSchema,
-    GeneratedRubricSchema,
-)
 from common.fingerprints import fingerprint
 
 from apps.assignments.models import Assignment, QuestionPart
@@ -22,6 +17,7 @@ from apps.grading.services.scoring import criterion_total
 
 from .job_inputs import capture_inputs, inputs_unchanged
 from .models import AIJob
+from .recipes import frozen_task, required_tasks
 
 
 def inputs_match(job):
@@ -47,7 +43,6 @@ def inputs_match(job):
             job.operation,
             job.input_snapshot["options"],
             submission,
-            job.input_snapshot["configuration"],
         )
         return fingerprint(job.input_snapshot) == job.input_fingerprint and inputs_unchanged(
             job.input_snapshot, snapshot
@@ -94,9 +89,15 @@ def lock_inputs(job):
 
 def publish(job):
     """Called only inside a guarded short transaction; no provider calls here."""
+    snapshot = job.input_snapshot
+    tasks = {name: frozen_task(snapshot, name) for name in required_tasks(snapshot)}
+
+    def parse(task, data):
+        return tasks[task].prompt(task).response_format.model_validate(data)
+
     checkpoints = {step.key: step.checkpoint for step in job.steps.all()}
     if job.operation == AIJob.Operation.QUESTIONS:
-        parsed = GeneratedQuestionSetSchema.model_validate(checkpoints["extract"])
+        parsed = parse("question_generation", checkpoints["extract"])
         assignment = job.assignment
         if job.input_snapshot["options"]["replace_existing"]:
             affected = remove_work(assignment, list(assignment.question_parts.all()))
@@ -122,7 +123,7 @@ def publish(job):
         for key, data in checkpoints.items():
             question_id = int(key.split(":")[-1])
             if job.operation == AIJob.Operation.REFERENCES:
-                parsed = GeneratedReferenceAnswerSchema.model_validate(data)
+                parsed = parse("reference_answer", data)
                 answer, created = ReferenceAnswer.objects.get_or_create(
                     question_part_id=question_id,
                     defaults={"answer_text": parsed.answer_text, "source": "ai"},
@@ -133,7 +134,7 @@ def publish(job):
                     answer.version += 1
                     answer.save()
             else:
-                parsed = GeneratedRubricSchema.model_validate(data)
+                parsed = parse("rubric_generation", data)
                 flag_rubric_change(question_id)
                 RubricCriterion.objects.filter(question_part_id=question_id).delete()
                 RubricCriterion.objects.bulk_create(
@@ -178,6 +179,13 @@ def publish(job):
         result.feedback = data["feedback"]
         result.teacher_edited = False
         result.grading_inputs = data["grading_inputs"]
+        # Keep a private receipt for the actual calls after checkpoint cleanup.
+        # A deterministic zero never used the scoring model.
+        result.ai_provenance = {
+            name: config.model_dump(mode="json")
+            for name, config in tasks.items()
+            if name != "submission_grading" or "Grading model" in result.grading_inputs
+        }
         result.stale_changes = []
         result.reasoning_summary = data["reasoning"]
         result.confidence_score = data["confidence"]

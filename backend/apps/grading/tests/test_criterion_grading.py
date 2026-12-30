@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+from ai import prompts
 from ai.operations import grade_question_part
 from ai.output_schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
 from django.urls import reverse
@@ -170,9 +171,19 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(GradingResult.objects.get().feedback, "Teacher summary.")
         self.run_submission_job(self.submission, regrade=True)
         self.assertEqual(warnings(), [])
-        with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
+        with patch.dict("os.environ", OPENAI_GRADING_MODEL="gpt-5.4-mini"):
             self.assertEqual(warnings(), ["Grading model changed"])
-        with patch("config.ai_config.PROMPT_VERSION", 999):
+        with (
+            patch.object(
+                prompts,
+                "REGISTRY",
+                {
+                    **prompts.REGISTRY,
+                    ("submission_grading", 4): prompts.REGISTRY["submission_grading", 3],
+                },
+            ),
+            patch.dict("os.environ", GRAIDER_AI_SUBMISSION_GRADING_PROMPT_VERSION="4"),
+        ):
             self.assertEqual(warnings(), ["Grading prompt changed"])
         self.assignment.description = "Give credit for equivalent answers"
         self.assignment.save()
@@ -188,9 +199,26 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.submission.grading_status, "finalized")
         self.assertEqual(grade.call_count, 2)
 
+    def test_mapping_timeout_and_secret_changes_leave_both_grade_views_current(self):
+        self.ai_outputs["submission_grading"] = self.grade()
+        with self.mapping():
+            self.run_submission_job(self.submission)
+        with patch.dict(
+            "os.environ",
+            OPENAI_API_KEY="",
+            OPENAI_MAPPING_MODEL="gpt-5.4-mini",
+            OPENAI_TIMEOUT_SECONDS="malformed",
+            GRAIDER_AI_SUBMISSION_GRADING_PROFILE="openai_primary",
+            OPENAI_REFERENCE_REASONING_EFFORT="invalid",
+        ):
+            detail = self.client.get(self.review_url).data
+            self.assertEqual(detail["grading_results"][0]["stale_reasons"], [])
+            roster = self.client.get(reverse("submission-list", args=[self.assignment.pk])).data
+            self.assertEqual(roster[0]["stale_count"], 0)
+
     def test_teacher_only_grade_is_independent_of_the_grading_model(self):
         self.client.patch(self.url, self.review_payload(), format="json")
-        with patch.dict("os.environ", OPENAI_GRADING_MODEL="different-model"):
+        with patch.dict("os.environ", OPENAI_GRADING_MODEL="gpt-5.4-mini"):
             result = self.client.get(self.review_url).data["grading_results"][0]
         self.assertEqual(result["stale_reasons"], [])
 

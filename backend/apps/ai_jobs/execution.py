@@ -3,24 +3,30 @@ from ai import operations
 from apps.grading.services.scoring import score_answer
 
 from .models import AIJob
+from .recipes import frozen_task
 
 
 def execute_recipe(step, service):
     job = step.job
-    assignment = operations.from_snapshot(job.input_snapshot)
+    snapshot = job.input_snapshot
+    assignment = operations.from_snapshot(snapshot)
     questions = assignment.questions
-    pdf_key = job.input_snapshot.get("pdf_key")
+    pdf_key = snapshot.get("pdf_key")
     if job.operation == AIJob.Operation.QUESTIONS:
         return operations.generate_question_parts(
-            assignment, service=service, pdf_key=pdf_key
+            assignment,
+            service=service,
+            pdf_key=pdf_key,
+            prompt_version=frozen_task(snapshot, "question_generation").prompt_version,
         ).model_dump(mode="json")
     if step.key == "map":
         mapping = operations.map_submission_answers(
             assignment,
-            job.input_snapshot["submission"]["text"],
+            snapshot["submission"]["text"],
             questions,
             service=service,
             pdf_key=pdf_key,
+            prompt_version=frozen_task(snapshot, "answer_mapping").prompt_version,
         )
         keys = [item.part_key for item in mapping.answers]
         if len(keys) != len(set(keys)) or set(keys) != {q.part_key for q in questions}:
@@ -32,15 +38,19 @@ def execute_recipe(step, service):
     question = next(q for q in questions if q.id == question_id)
     if job.operation == AIJob.Operation.REFERENCES:
         return operations.generate_reference_answer(
-            assignment, question, service=service
+            assignment,
+            question,
+            service=service,
+            prompt_version=frozen_task(snapshot, "reference_answer").prompt_version,
         ).model_dump(mode="json")
     if job.operation == AIJob.Operation.RUBRIC:
         return operations.generate_rubric_criteria(
             question,
             question.reference_text or "",
+            prompt_version=frozen_task(snapshot, "rubric_generation").prompt_version,
             service=service,
         ).model_dump(mode="json")
-    saved_answers = job.input_snapshot["submission"].get("saved_answers")
+    saved_answers = snapshot["submission"].get("saved_answers")
     if saved_answers:
         mapping = {}
         text = saved_answers[str(question.id)]["text"]
@@ -58,7 +68,6 @@ def execute_recipe(step, service):
         question,
         text,
         mapping,
-        job.input_snapshot["configuration"]["submission_grading"],
-        job.input_snapshot["prompt_version"],
+        frozen_task(snapshot, "submission_grading") if text.strip() else None,
         service,
     )

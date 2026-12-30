@@ -193,6 +193,7 @@ class GradingResult(models.Model):
     max_score = models.DecimalField(max_digits=6, decimal_places=2)
     stale_changes = models.JSONField(default=list, blank=True)
     grading_inputs = models.JSONField(default=dict, blank=True)
+    ai_provenance = models.JSONField(default=dict, blank=True, editable=False)
     teacher_edited = models.BooleanField(default=False)
     feedback = models.TextField(blank=True)
     criterion_results = models.JSONField(default=list, blank=True)

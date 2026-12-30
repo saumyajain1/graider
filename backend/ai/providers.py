@@ -1,7 +1,6 @@
 import base64
 import json
 import logging
-import os
 from io import BytesIO
 
 from common.uploads import inspect_pdf
@@ -9,11 +8,10 @@ from django.conf import settings
 from django.core.files.storage import default_storage
 from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
 
-from config.ai_config import OPERATION_OUTPUT_CAPS, get_reasoning_effort
+from config.ai_config import OPERATION_OUTPUT_CAPS, get_reasoning_effort, provider_key
 from config.ai_metrics import provider_timing
 
 from .exceptions import (
-    LLMConfigurationError,
     LLMGenerationError,
     LLMSpendLimitError,
     LLMTransientError,
@@ -28,13 +26,6 @@ SPEND_LIMIT_CODES = {
     "organization_usage_limit_exceeded",
     "credit_balance_exhausted",
 }
-
-
-def get_float_env(name, default):
-    try:
-        return float(os.getenv(name, default))
-    except ValueError:
-        return default
 
 
 def _provider_error_code(exc):
@@ -102,22 +93,12 @@ def pdf_content(key, operation, prompt):
 
 
 class OpenAIChatService:
-    def __init__(self, client=None):
+    def __init__(self, client=None, *, timeout_seconds=60.0):
         if client is not None:
             self.client = client
             return
 
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise LLMConfigurationError(
-                "OPENAI_API_KEY is not configured. Add it to your environment to use AI generation."
-            )
-
-        self.client = OpenAI(
-            api_key=api_key,
-            timeout=get_float_env("OPENAI_TIMEOUT_SECONDS", 60.0),
-            max_retries=0,
-        )
+        self.client = OpenAI(api_key=provider_key(), timeout=timeout_seconds, max_retries=0)
 
     def parse(
         self,
@@ -129,6 +110,7 @@ class OpenAIChatService:
         system_prompt,
         user_prompt,
         reasoning_effort=None,
+        max_output_tokens=None,
         accounting,
         pdf_key=None,
     ):
@@ -137,9 +119,10 @@ class OpenAIChatService:
         reasoning_effort = (
             reasoning_effort if reasoning_effort is not None else get_reasoning_effort(operation)
         )
-        max_output_tokens = min(
-            settings.GRAIDER_MAX_OUTPUT_TOKENS, OPERATION_OUTPUT_CAPS[operation]
-        )
+        if max_output_tokens is None:
+            max_output_tokens = min(
+                settings.GRAIDER_MAX_OUTPUT_TOKENS, OPERATION_OUTPUT_CAPS[operation]
+            )
         content = user_prompt
         pdf_tokens = 0
         if pdf_key:

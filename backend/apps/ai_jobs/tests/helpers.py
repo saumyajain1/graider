@@ -14,6 +14,7 @@ from ..scheduler import claim_next, run_claim
 class JobExecutionMixin:
     def setUp(self):
         super().setUp()
+        self.enterContext(patch.dict("os.environ", OPENAI_API_KEY="synthetic-test-key"))
         self.enterContext(self.settings(GRAIDER_AI_JOBS_ENABLED=True))
         self.enterContext(patch("apps.ai_jobs.views.notify_worker", return_value=True))
         AIJobCoordinator.objects.get_or_create(pk=1)

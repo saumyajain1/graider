@@ -87,11 +87,16 @@ def validate_criterion_grades(question, grade):
     return rows
 
 
-def score_answer(question, text, mapping, configuration, prompt_version, service):
+def score_answer(question, text, mapping, configuration, service):
     if text.strip():
         rubric = build_rubric_text(question)
         grade = operations.grade_question_part(
-            question, question.reference_text, rubric, text, service=service
+            question,
+            question.reference_text,
+            rubric,
+            text,
+            service=service,
+            prompt_version=configuration.prompt_version,
         )
         criteria = validate_criterion_grades(question, grade)
         feedback, reasoning, confidence, needs_review = (
@@ -116,11 +121,7 @@ def score_answer(question, text, mapping, configuration, prompt_version, service
             criterion.update(score="0", feedback=feedback)
     return {
         "question_id": question.id,
-        "grading_inputs": grade_fingerprints(
-            question,
-            configuration if text.strip() else None,
-            prompt_version,
-        ),
+        "grading_inputs": grade_fingerprints(question, configuration),
         **mapping,
         "criteria": criteria,
         "feedback": feedback,

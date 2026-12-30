@@ -20,6 +20,7 @@ from ai.output_schemas import (
     GeneratedRubricSchema,
     SubmissionAnswerMappingSchema,
 )
+from common.fingerprints import fingerprint
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -183,18 +184,94 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             self.assertIn(self.question.text, prompt)
             self.assertNotIn("Check the constant.", prompt)
 
+    def test_restart_with_new_defaults_replays_saved_grade_and_retains_private_provenance(self):
+        with patch.dict(
+            os.environ,
+            OPENAI_TIMEOUT_SECONDS="21",
+            GRAIDER_AI_PROFILE="openai_mini",
+            GRAIDER_AI_SUBMISSION_GRADING_OUTPUT_TOKENS="1700",
+        ):
+            job = self.enqueue()
+        frozen = job.input_snapshot["configuration"]
+        with (
+            patch.dict(os.environ, OPENAI_TIMEOUT_SECONDS="4", GRAIDER_AI_PROFILE="openai_primary"),
+            override_settings(GRAIDER_MAX_OUTPUT_TOKENS=300),
+        ):
+            self.run_step()
+            step_id, token = claim_next()
+            step = AIJobStep.objects.select_related("job").get(pk=step_id)
+            with patch("ai.providers.OpenAI", return_value=self.provider_client) as sdk:
+                self.provider_client.close = lambda: None
+                execute_recipe(step, RecipeService(step, token))
+                self.assertEqual(sdk.call_args.kwargs["timeout"], 21)
+            self.assertEqual(self.calls[-1]["model"], "gpt-5.4-mini")
+            self.assertEqual(self.calls[-1]["max_completion_tokens"], 1700)
+            AIJobStep.objects.filter(pk=step_id).update(
+                lease_expires_at=timezone.now() - timedelta(seconds=1)
+            )
+            with patch.dict(os.environ, OPENAI_API_KEY=""):
+                self.drain()
+        self.assert_content_cleared(job)
+        self.assertEqual(job.state, "succeeded")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(LLMUsage.objects.count(), 2)
+        result = GradingResult.objects.get()
+        self.assertEqual(result.ai_provenance, frozen)
+        client = APIClient()
+        client.force_authenticate(self.owner)
+        detail = client.get(f"/api/submissions/{self.submission.pk}").data
+        self.assertEqual(detail["grading_results"][0]["stale_reasons"], ["Grading model changed"])
+        self.assertNotIn("gpt-5.4-mini", str(detail))
+        self.assertNotIn("gpt-5.4-mini", str(JobDetailSerializer(job).data))
+        roster = client.get(f"/api/assignments/{self.assignment.pk}/submissions").data
+        self.assertEqual(roster[0]["stale_count"], 1)
+
+    def test_legacy_v1_replays_original_model_without_deployment_configuration(self):
+        job = self.enqueue()
+        snapshot = job.input_snapshot
+        snapshot.update(
+            snapshot_version=1,
+            prompt_version=3,
+            configuration={
+                "answer_mapping": {"model": "gpt-5.4-mini", "reasoning_effort": "low"},
+                "submission_grading": {"model": "gpt-5.4-mini", "reasoning_effort": "medium"},
+            },
+        )
+        AIJob.objects.filter(pk=job.id).update(
+            version=1, input_snapshot=snapshot, input_fingerprint=fingerprint(snapshot)
+        )
+        with patch.dict(os.environ, GRAIDER_AI_PROFILE="unknown", OPENAI_TIMEOUT_SECONDS="bad"):
+            self.drain()
+        self.assert_content_cleared(job)
+        self.assertEqual(job.state, "succeeded")
+        self.assertEqual([c["model"] for c in self.calls], ["gpt-5.4-mini"] * 2)
+        provenance = GradingResult.objects.get().ai_provenance["submission_grading"]
+        self.assertEqual(provenance["prompt_version"], 3)
+        self.assertEqual(provenance["model"], "gpt-5.4-mini")
+
+    def test_zero_for_saved_blank_needs_no_provider_settings(self):
+        self.submission.answer_parts.create(question_part=self.question, answer_text="")
+        with patch.dict(os.environ, OPENAI_API_KEY="", OPENAI_GRADING_REASONING_EFFORT="invalid"):
+            job = self.enqueue()
+            self.assertEqual(job.input_snapshot["configuration"], {})
+            self.drain()
+        self.assertEqual(self.calls, [])
+        grade = GradingResult.objects.get()
+        self.assertEqual(grade.score, 0)
+        self.assertEqual(grade.ai_provenance, {})
+
     def test_saved_model_and_reasoning_survive_env_changes(self):
         with patch.dict(
             os.environ,
-            {"OPENAI_GRADING_MODEL": "saved-model", "OPENAI_GRADING_REASONING_EFFORT": "low"},
+            {"OPENAI_GRADING_MODEL": "gpt-5.4-mini", "OPENAI_GRADING_REASONING_EFFORT": "low"},
         ):
             self.enqueue()
         with patch.dict(
             os.environ,
-            {"OPENAI_GRADING_MODEL": "changed-model", "OPENAI_GRADING_REASONING_EFFORT": "high"},
+            {"OPENAI_GRADING_MODEL": "gpt-6-luna", "OPENAI_GRADING_REASONING_EFFORT": "high"},
         ):
             self.drain()
-        self.assertEqual(self.calls[-1]["model"], "saved-model")
+        self.assertEqual(self.calls[-1]["model"], "gpt-5.4-mini")
         self.assertEqual(self.calls[-1]["reasoning_effort"], "low")
 
     def assert_content_cleared(self, job):

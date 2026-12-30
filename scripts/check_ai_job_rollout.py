@@ -56,7 +56,13 @@ def main():
         "GOOGLE_CLIENT_SECRET": "",
         "BREVO_API_KEY": "",
     }
-    os.environ.update(environment, DATABASE_URL=source_url, GRAIDER_AI_JOBS_ENABLED="false")
+    # Admission checks a key is configured. The recovering container has none.
+    os.environ.update(
+        environment,
+        DATABASE_URL=source_url,
+        GRAIDER_AI_JOBS_ENABLED="false",
+        OPENAI_API_KEY="synthetic-admission-only",
+    )
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

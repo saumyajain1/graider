@@ -71,7 +71,7 @@ def api_schema(
                 ),
                 503: OpenApiResponse(
                     APIErrorSerializer,
-                    description="AI processing paused or background worker unavailable. Provider failures appear in job progress.",
+                    description="AI processing paused, missing configuration or worker unavailable. Provider failures appear in job progress.",
                 ),
             }
         )

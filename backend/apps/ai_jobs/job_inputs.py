@@ -15,26 +15,16 @@ from apps.grading.services.review import (
     validate_submission_ready_for_grading,
 )
 from apps.grading.services.saved_work import impact_version
-from config.ai_config import PROMPT_VERSION, ai_configuration
 
 from .models import AIJob
-
-SNAPSHOT_VERSION = 1
-
-OUTPUT_SCHEMA_VERSION = 1
-
-
-def output_schema_version(operation):
-    if operation in (AIJob.Operation.QUESTIONS, AIJob.Operation.RUBRIC):
-        # Earlier jobs lacked a saved-work publication guard.
-        return 3
-    if operation == AIJob.Operation.GRADE:
-        return 4
-    return OUTPUT_SCHEMA_VERSION
 
 
 def inputs_unchanged(original, current):
     """Independent artifact jobs guard their own targets and all question context."""
+    # Rebuild only teacher-owned inputs. The complete immutable envelope is
+    # checked separately against its admission fingerprint.
+    metadata = {"snapshot_version", "prompt_version", "output_schema_version", "configuration"}
+    original = {key: value for key, value in original.items() if key not in metadata}
     if original["operation"] not in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC):
         return fingerprint(original) == fingerprint(current)
     # Freeze admission's targets: a missing-only job must not gain new work later.
@@ -67,9 +57,7 @@ def setup_parts(assignment):
     )
 
 
-def capture_inputs(
-    assignment, operation, options, submission=None, configuration=None, *, parts=None
-):
+def capture_inputs(assignment, operation, options, submission=None, *, parts=None):
     if parts is None:
         parts = setup_parts(assignment)
     if operation != AIJob.Operation.QUESTIONS and any(part.approval_pending for part in parts):
@@ -150,10 +138,6 @@ def capture_inputs(
         elif not submission.raw_response_text.strip():
             raise ValidationError("Provide a student response before grading.")
     snapshot = {
-        "snapshot_version": SNAPSHOT_VERSION,
-        "prompt_version": PROMPT_VERSION,
-        "output_schema_version": output_schema_version(operation),
-        "configuration": configuration if configuration is not None else ai_configuration(),
         "operation": operation,
         "options": options,
         "assignment": {

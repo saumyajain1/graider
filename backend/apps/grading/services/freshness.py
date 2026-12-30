@@ -1,3 +1,4 @@
+from ai.exceptions import LLMConfigurationError
 from ai.operations import Criterion, Part, with_context
 from common.fingerprints import fingerprint
 
@@ -31,30 +32,43 @@ def live_parts(assignment, parts=None):
 
 
 def current_inputs(assignment):
-    configuration = ai_config.ai_configuration()["submission_grading"]
+    try:
+        configuration = ai_config.resolve_identity("submission_grading")
+    except LLMConfigurationError:
+        # Keep manual work and historical results readable during misconfiguration.
+        configuration = None
     for part in live_parts(assignment):
         if part.part_type == "question":
-            yield part.id, grade_fingerprints(part, configuration, ai_config.PROMPT_VERSION)
+            yield part.id, grade_fingerprints(part, configuration)
 
 
-def grade_fingerprints(question, configuration, prompt_version):
+def grade_fingerprints(
+    question: Part, configuration: ai_config.TaskIdentity | None
+) -> dict[str, str]:
     inputs = {
         "Question": [
             question.part_key,
             question.display_label,
             question.text,
-            str(question.max_marks),
+            format(question.max_marks, ".2f") if question.max_marks is not None else "None",
         ],
         "Shared context": question.shared_context,
         "Reference answer": question.reference_text or "",
         # Moving a row changes presentation, not what earns marks.
         "Rubric": [
-            [row.id, row.title, row.description, str(row.max_points)]
+            [row.id, row.title, row.description, format(row.max_points, ".2f")]
             for row in sorted(question.criteria, key=lambda item: item.id)
         ],
         "Grading instructions": question.instructions,
     }
     if configuration is not None:
-        inputs["Grading model"] = configuration
-        inputs["Grading prompt"] = prompt_version
+        # Preserve the v3 digest byte-for-byte. Provider and response schema
+        # were implicit for the historical OpenAI grade.v1 contract.
+        model = {"model": configuration.model, "reasoning_effort": configuration.reasoning_effort}
+        if configuration.provider != "openai":
+            model["provider"] = configuration.provider
+        inputs["Grading model"] = model
+        inputs["Grading prompt"] = configuration.prompt_version
+        if configuration.response_schema != "grade.v1":
+            inputs["Grading prompt"] = [configuration.prompt_version, configuration.response_schema]
     return {label: fingerprint(value) for label, value in inputs.items()}
