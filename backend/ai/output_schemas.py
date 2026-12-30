@@ -140,3 +140,51 @@ class GeneratedQuestionGradeSchema(BaseModel):
         ):
             self.needs_review = True
         return self
+
+
+def valid_transcription(value: str) -> str:
+    # JSON can carry escaped controls and lone surrogates that cannot be
+    # represented faithfully in PostgreSQL or surfaced safely in the review.
+    if any(
+        (ord(c) < 32 and c not in "\t\r\n") or 0xD800 <= ord(c) <= 0xDFFF or ord(c) == 127
+        for c in value
+    ):
+        raise ValueError("Remove invalid characters from the transcription.")
+    return value
+
+
+class MappedAnswer(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    part_key: str = Field(min_length=1)
+    extracted_answer_text: str
+    extraction_status: Literal["readable", "partial", "blank", "unreadable"]
+    extraction_issue: str | None
+    mapping_issue: str | None
+
+    @field_validator("part_key", "extracted_answer_text", "extraction_issue", "mapping_issue")
+    @classmethod
+    def check_characters(cls, value):
+        return valid_transcription(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def check_work(self):
+        self.extraction_issue = (self.extraction_issue or "").strip() or None
+        self.mapping_issue = (self.mapping_issue or "").strip() or None
+        if bool(self.extracted_answer_text.strip()) != (
+            self.extraction_status in ("readable", "partial")
+        ):
+            raise ValueError("The extraction status must match the available work.")
+        if self.extraction_status in ("partial", "unreadable") and not self.extraction_issue:
+            raise ValueError("Describe the specific difficulty reading this work.")
+        if self.extraction_status == "blank" and self.extraction_issue:
+            raise ValueError("Use unreadable for work that cannot be transcribed.")
+        if math_warning(self.extracted_answer_text) and MATH_WARNING not in (
+            self.extraction_issue or ""
+        ):
+            self.extraction_issue = " ".join(filter(None, [self.extraction_issue, MATH_WARNING]))
+        return self
+
+
+class AnswerMappingV2(BaseModel):
+    model_config = {"extra": "forbid"}
+    answers: list[MappedAnswer] = Field(min_length=1)

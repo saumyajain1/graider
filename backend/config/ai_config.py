@@ -36,7 +36,7 @@ TASKS = {
     "question_generation": TaskDefaults(3, "low", 8192, "QUESTION", "QUESTION"),
     "reference_answer": TaskDefaults(3, "medium", 3072, "ARTIFACT", "REFERENCE"),
     "rubric_generation": TaskDefaults(3, "medium", 3072, "ARTIFACT", "RUBRIC"),
-    "answer_mapping": TaskDefaults(3, "medium", 3072, "MAPPING", "MAPPING"),
+    "answer_mapping": TaskDefaults(4, "medium", 3072, "MAPPING", "MAPPING"),
     "submission_grading": TaskDefaults(4, "medium", 2048, "GRADING", "GRADING"),
 }
 

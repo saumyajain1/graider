@@ -36,7 +36,17 @@ OUTPUTS = {
     "rubric_generation": {
         "criteria": [{"title": "Method", "description": "Addition", "max_points": 5}]
     },
-    "answer_mapping": CASE["checkpoint"],
+    "answer_mapping": {
+        "answers": [
+            {
+                "part_key": "Q1",
+                "extraction_status": "partial",
+                "extraction_issue": "blur",
+                "mapping_issue": None,
+                "extracted_answer_text": "2+2=5",
+            }
+        ]
+    },
     "submission_grading": CASE["response"],
 }
 PROFILES = {
@@ -289,6 +299,8 @@ class ProviderTests(Transport, SimpleTestCase):
                     parsed = self.call(profile, operation)
                     (request,) = self.requests
                     system, user, schema = CASE["expected"]["messages"][operation]
+                    if operation == "answer_mapping":
+                        schema = "AnswerMappingV2"
                     self.assertEqual(type(parsed).__name__, schema)
                     payload = json.loads(request.content)
                     self.assertNotIn("prompt_cache_options", payload)
@@ -498,10 +510,9 @@ class MixedJobTests(Transport, JobFixtures, TransactionTestCase):
         self.assertFalse(connection.in_atomic_block)
         if (
             request.url.host == "api.anthropic.com"
-            or json.loads(request.content)["text"]["format"]["name"]
-            == "SubmissionAnswerMappingSchema"
+            or json.loads(request.content)["text"]["format"]["name"] == "AnswerMappingV2"
         ):
-            return CASE["checkpoint"]
+            return OUTPUTS["answer_mapping"]
         return {
             **CASE["response"],
             "criteria": [

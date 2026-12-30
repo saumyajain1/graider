@@ -17,6 +17,7 @@ from apps.grading.services.review import (
 )
 from apps.grading.services.saved_work import impact_version
 
+from .mapping import saved_answer
 from .models import AIJob
 
 
@@ -33,6 +34,15 @@ def inputs_unchanged(original, current):
         if snapshot["operation"] == AIJob.Operation.GRADE:
             # Pre-policy snapshots used the description. A saved blank needs no policy.
             answers = snapshot["submission"].get("saved_answers")
+            if answers and original.get("output_schema_version") == 4:
+                # Pre-upgrade regrades only bound text and the row timestamp.
+                value["submission"] = {
+                    **snapshot["submission"],
+                    "saved_answers": {
+                        key: {"text": row["text"], "updated_at": row["updated_at"]}
+                        for key, row in answers.items()
+                    },
+                }
             if not answers or any(row["text"].strip() for row in answers.values()):
                 if "grading_preferences" not in source:
                     assignment["grading_preferences"] = GradingPreferences.stored(
@@ -118,13 +128,7 @@ def capture_inputs(assignment, operation, options, submission=None, *, parts=Non
         answers = submission.answer_parts.all()
         if question_id:
             answers = answers.filter(question_part_id=question_id)
-        saved_answers = {
-            str(row.question_part_id): {
-                "text": row.answer_text,
-                "updated_at": row.updated_at.isoformat(),
-            }
-            for row in answers
-        }
+        saved_answers = {str(row.question_part_id): saved_answer(row) for row in answers}
         if question_id:
             target = saved_answers.get(str(question_id))
             if not target or target["updated_at"] != options.get("answer_updated_at"):

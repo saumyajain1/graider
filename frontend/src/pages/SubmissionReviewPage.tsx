@@ -94,6 +94,7 @@ function MappedAnswerEditor({
     <div className="mt-3 space-y-3 text-sm text-slate-700">
       {dialog}
       <MathField
+        id={`answer-${answer.id}`}
         aria-label="Student answer"
         rows={4}
         value={value}
@@ -342,18 +343,44 @@ function ReviewEditor({
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl bg-slate-50 p-4">
           <h3 className="text-sm font-semibold text-slate-700">Student answer</h3>
-          {answerPart?.extraction_reason && (
-            <div className="mt-2 rounded-xl bg-amber-100 px-3 py-2 text-sm text-amber-950">
-              <strong>
-                <span aria-hidden="true">⚠ </span>Extraction
-                {answerPart.extraction_status === 'unreadable'
-                  ? ' · Unreadable'
-                  : answerPart.extraction_status === 'partial'
-                    ? ' · Partial'
-                    : ''}
-              </strong>
-              <p className="mt-1 whitespace-pre-wrap">{answerPart.extraction_reason}</p>
-            </div>
+          {answerPart && (answerPart.extraction_issue || answerPart.mapping_issue) && (
+            <section className="mt-2 space-y-2 rounded-xl bg-amber-100 px-3 py-3 text-sm text-amber-950 wrap-anywhere">
+              <h4 className="font-bold">Extraction issues</h4>
+              {answerPart.extraction_issue && (
+                <div>
+                  <strong>Transcription · {answerPart.extraction_status}</strong>
+                  <p className="whitespace-pre-wrap">{answerPart.extraction_issue}</p>
+                  {!finalized && (
+                    <button
+                      className="underline"
+                      type="button"
+                      onClick={() => document.getElementById(`answer-${answerPart.id}`)?.focus()}
+                    >
+                      Check transcription
+                    </button>
+                  )}
+                </div>
+              )}
+              {answerPart.mapping_issue && (
+                <div>
+                  <strong>Question match</strong>
+                  <p className="whitespace-pre-wrap">{answerPart.mapping_issue}</p>
+                  <button
+                    className="underline"
+                    type="button"
+                    onClick={() => {
+                      const original = document.getElementById('original-submission')
+                      const text = original?.querySelector('details')
+                      if (text) text.open = true
+                      original?.focus()
+                      original?.scrollIntoView({ block: 'center' })
+                    }}
+                  >
+                    Compare with original submission
+                  </button>
+                </div>
+              )}
+            </section>
           )}
           {gradingResult?.needs_review && (
             <div className="mt-2 rounded-xl bg-purple-100 px-3 py-2 text-sm text-purple-950">
@@ -440,6 +467,15 @@ function ReviewEditor({
                   <h3 className="font-semibold text-slate-950">{criterion.title}</h3>
                 )}
                 <MathText>{criterion.description}</MathText>
+                {'origin' in criterion &&
+                  criterion.origin === 'automatic' &&
+                  row.score !== null &&
+                  Number(row.score) === 0 && (
+                    <p className="mt-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700">
+                      Automatic zero · 5/5 confidence in applying the no-readable-work rule. This
+                      does not assess transcription accuracy.
+                    </p>
+                  )}
               </div>
               <label className="inline-flex items-center gap-2 text-sm tabular-nums">
                 <span className="sr-only">
@@ -773,7 +809,11 @@ export function SubmissionReviewPage() {
         </div>
       ) : null}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      <section
+        id="original-submission"
+        tabIndex={-1}
+        className="rounded-2xl border border-slate-200 bg-white p-5"
+      >
         <div className="flex flex-wrap justify-between gap-3 text-sm">
           <p>
             <strong>Student number:</strong> {submission.student_identifier || 'Not provided'}
@@ -790,10 +830,12 @@ export function SubmissionReviewPage() {
               : ''}
           </p>
         </div>
-        {!grading.answer_parts.length && submission.raw_response_text && (
-          <details className="mt-4" open>
+        {submission.raw_response_text && (
+          <details className="mt-4" open={!grading.answer_parts.length}>
             <summary className="cursor-pointer text-sm font-semibold text-slate-700">
-              Original response for manual grading
+              {grading.answer_parts.length
+                ? 'Original response'
+                : 'Original response for manual grading'}
             </summary>
             <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600">
               {submission.raw_response_text}

@@ -278,8 +278,9 @@ export function SubmissionTable({
         )}
       </div>
       <p className="text-xs text-slate-600">
-        Extraction issues count answers with unclear work. Grading issues count grades flagged for
-        review. Stale counts grades affected by changes and notices for removed questions.
+        Extraction issues count answers with unclear transcription or placement. Grading issues
+        count grades flagged for review. Stale counts grades affected by changes and notices for
+        removed questions.
       </p>
       <div
         ref={container}

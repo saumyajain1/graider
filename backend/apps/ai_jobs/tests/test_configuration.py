@@ -113,6 +113,7 @@ class ConfigurationTests(SimpleTestCase):
             ),
             patch.dict(
                 ai_config.TASKS,
+                answer_mapping=replace(ai_config.TASKS["answer_mapping"], prompt_version=3),
                 submission_grading=replace(ai_config.TASKS["submission_grading"], prompt_version=4),
             ),
         ):
@@ -251,6 +252,17 @@ class RecipeTests(JobFixtures, TestCase):
             )
             self.assertEqual(saved.status_code, 200, saved.data)
             self.assertEqual(client.post(path + "/finalize").status_code, 200)
+
+    def test_mapping_versions_cannot_be_mixed_with_legacy_checkpoints(self):
+        job = self.enqueue()
+        snapshot = job.input_snapshot
+        snapshot["output_schema_version"] = 4
+        AIJob.objects.filter(pk=job.pk).update(
+            input_snapshot=snapshot, input_fingerprint=fingerprint(snapshot)
+        )
+        self.assertIsNone(claim_next())
+        job.refresh_from_db()
+        self.assertEqual(job.error_code, "unsupported_version")
 
     def test_incomplete_frozen_policy_pauses_before_dispatch(self):
         job = self.enqueue()

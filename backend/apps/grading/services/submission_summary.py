@@ -50,7 +50,11 @@ def submission_summaries(assignment):
         "finalized_at",
         "removed_questions",
     ).annotate(
-        extraction_count=Count("answer_parts", filter=~Q(answer_parts__extraction_reason=""))
+        extraction_count=Count(
+            "answer_parts",
+            filter=Q(answer_parts__extraction_issue__isnull=False)
+            | Q(answer_parts__mapping_issue__isnull=False),
+        )
     )
     for submission in students:
         row = counts.get(submission.pk, {})

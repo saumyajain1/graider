@@ -106,12 +106,111 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
                     "part_key": "Q1",
                     "extracted_answer_text": self.submission.raw_response_text,
                     "extraction_status": "readable",
-                    "extraction_reason": None,
-                    "mapping_confidence": 0.95,
+                    "extraction_issue": None,
+                    "mapping_issue": None,
                 }
             ]
         }
         return nullcontext()
+
+    def check_mapping_roundtrip(self, status, text, issue, placement):
+        self.mapping()
+        self.ai_outputs["answer_mapping"]["answers"][0].update(
+            extracted_answer_text=text,
+            extraction_status=status,
+            extraction_issue=issue,
+            mapping_issue=placement,
+        )
+        self.ai_outputs["submission_grading"] = self.grade()
+        self.run_submission_job(self.submission)
+        listing = reverse("submission-list", args=[self.assignment.pk])
+        endpoint = reverse("submission-grade", args=[self.submission.pk])
+        for attempt in range(3):
+            detail = self.client.get(self.review_url).data
+            row = detail["answer_parts"][0]
+            self.assertNotIn("mapping_confidence", row)
+            self.assertNotIn("extraction_reason", row)
+            self.assertEqual(
+                (
+                    row["answer_text"],
+                    row["extraction_status"],
+                    row["extraction_issue"],
+                    row["mapping_issue"],
+                    row["revision"],
+                ),
+                (text, status, issue, placement, 1),
+            )
+            self.assertEqual(
+                self.client.get(listing).data[0]["extraction_count"], int(bool(issue or placement))
+            )
+            result = detail["grading_results"][0]
+            self.assertFalse(result["needs_review"])
+            self.assertEqual(self.ai_provider.call_count, 1 + (attempt + 1) * int(bool(text)))
+            if not text:
+                self.assertIsNone(result["confidence_score"])
+                self.assertIn(
+                    "readable" if status == "unreadable" else "No answer", result["feedback"]
+                )
+                for criterion in result["criterion_results"]:
+                    self.assertEqual(
+                        (criterion["score"], criterion["origin"], criterion["confidence"]),
+                        ("0.00", "automatic", 5),
+                    )
+            if attempt == 0:
+                response = self.confirm_replacement(
+                    endpoint,
+                    {
+                        "regrade": True,
+                        "question_part_id": self.question.pk,
+                        "answer_updated_at": row["updated_at"],
+                    },
+                )
+                self.assertEqual(response.status_code, 202, response.data)
+                job = AIJob.objects.get(pk=response.data["id"])
+                frozen = job.input_snapshot["submission"]["saved_answers"][str(self.question.pk)]
+                for key in ("revision", "mapping_issue", "extraction_issue", "extraction_status"):
+                    self.assertEqual(frozen[key], row[key])
+                self.drain_jobs()
+            elif attempt == 1:
+                self.run_submission_job(self.submission, regrade=True)
+        return row
+
+    def test_readable_ambiguous_label_regrades_exact_unfinished_work(self):
+        self.check_mapping_roundtrip(
+            "readable", "  teh ∑ = 5!\n1 − 2 = 3\n→  ", None, "Repeated Q1 label on the last page."
+        )
+
+    def test_partial_regrades_and_correction_preserve_independent_mapping_issue(self):
+        row = self.check_mapping_roundtrip(
+            "partial",
+            "x² = 3\n→",
+            "Handwriting after the arrow is obscured.",
+            "Pages 2 and 3 appear reversed.",
+        )
+        route = reverse("mapped-answer-edit", args=[self.submission.pk, self.question.pk])
+        edited = self.client.patch(
+            route,
+            {"updated_at": row["updated_at"], "answer_text": "x² = 3\n→ x = 3"},
+            format="json",
+        )
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.data["revision"], 2)
+        self.assertEqual(edited.data["extraction_status"], "readable")
+        self.assertIsNone(edited.data["extraction_issue"])
+        self.assertEqual(edited.data["mapping_issue"], row["mapping_issue"])
+        self.assertEqual(self.ai_provider.call_count, 4)
+        self.assertEqual(GradingResult.objects.get().stale_changes, ["Answer changed"])
+
+    def test_unreadable_zero_is_stable_across_both_regrades(self):
+        self.check_mapping_roundtrip(
+            "unreadable", "", "Page 2 is illegible.", "Page 1 is missing. The label is uncertain."
+        )
+
+    def test_genuinely_blank_stays_zero_without_review(self):
+        self.check_mapping_roundtrip("blank", "", None, None)
+
+    def test_blank_with_ambiguous_placement_retains_warning(self):
+        self.check_mapping_roundtrip("blank", "", None, "The unlabelled work might belong here.")
 
     def test_prompt_uses_saved_reference_and_every_rubric_criterion(self):
         service = Mock()
@@ -310,7 +409,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         url = reverse("submission-list", args=[self.assignment.pk])
         with self.mapping():
             self.ai_outputs["answer_mapping"]["answers"][0].update(
-                extraction_status="partial", extraction_reason="Cannot read the last line"
+                extraction_status="partial", extraction_issue="Cannot read the last line"
             )
             self.run_submission_job(self.submission)
         with CaptureQueriesContext(connection) as queries:
@@ -579,7 +678,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.ai_outputs["answer_mapping"]["answers"][0].update(
                 extracted_answer_text="Value\n42\nx=8",
                 extraction_status="partial",
-                extraction_reason="Cannot read the final exponent on page 2.",
+                extraction_issue="Cannot read the final exponent on page 2.",
             )
             self.run_submission_job(self.submission)
         self.assertEqual(grade.call_args.args[3], "Value\n42\nx=8")
@@ -595,7 +694,7 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.client.patch(self.url, payload, format="json").status_code, 200)
         saved = self.client.get(self.review_url).data
         self.assertFalse(saved["grading_results"][0]["needs_review"])
-        self.assertIn("exponent", saved["answer_parts"][0]["extraction_reason"])
+        self.assertIn("exponent", saved["answer_parts"][0]["extraction_issue"])
         self.assertEqual(
             self.client.post(reverse("submission-finalize", args=[self.submission.pk])).status_code,
             200,
@@ -613,12 +712,12 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
             self.ai_outputs["answer_mapping"]["answers"][0].update(
                 extracted_answer_text="",
                 extraction_status="unreadable",
-                extraction_reason="Page 1 contains only a diagram.",
+                extraction_issue="Page 1 contains only a diagram.",
             )
             self.run_submission_job(self.submission)
         item = self.client.get(self.review_url).data["answer_parts"][0]
         self.assertEqual(item["extraction_status"], "unreadable")
-        self.assertIn("diagram", item["extraction_reason"])
+        self.assertIn("diagram", item["extraction_issue"])
         self.assertEqual(GradingResult.objects.get().score, 0)
         self.assertFalse(GradingResult.objects.get().needs_review)
         grade.assert_not_called()

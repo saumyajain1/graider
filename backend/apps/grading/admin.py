@@ -56,7 +56,7 @@ class StudentSubmissionAdmin(admin.ModelAdmin):
 
 @admin.register(SubmissionAnswerPart)
 class SubmissionAnswerPartAdmin(admin.ModelAdmin):
-    list_display = ("submission", "question_part", "mapping_confidence", "updated_at")
+    list_display = ("submission", "question_part", "extraction_status", "revision", "updated_at")
     search_fields = ("submission__student_name", "question_part__part_key", "answer_text")
 
 

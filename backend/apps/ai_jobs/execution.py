@@ -2,6 +2,7 @@ from ai import operations
 
 from apps.grading.services.scoring import score_answer
 
+from .mapping import checked_mapping, mapped_fields
 from .models import AIJob
 from .recipes import frozen_task
 
@@ -28,11 +29,7 @@ def execute_recipe(step, service):
             pdf_key=pdf_key,
             prompt_version=frozen_task(snapshot, "answer_mapping").prompt_version,
         )
-        keys = [item.part_key for item in mapping.answers]
-        if len(keys) != len(set(keys)) or set(keys) != {q.part_key for q in questions}:
-            from ai.exceptions import LLMGenerationError
-
-            raise LLMGenerationError("Mapping must contain each question exactly once.")
+        checked_mapping(snapshot, mapping, {q.part_key for q in questions})
         return mapping.model_dump(mode="json")
     question_id = int(step.key.split(":")[-1])
     question = next(q for q in questions if q.id == question_id)
@@ -52,18 +49,24 @@ def execute_recipe(step, service):
         ).model_dump(mode="json")
     saved_answers = snapshot["submission"].get("saved_answers")
     if saved_answers:
-        mapping = {}
-        text = saved_answers[str(question.id)]["text"]
+        saved = saved_answers[str(question.id)]
+        text = saved["text"]
+        mapping = {"extraction_status": saved.get("extraction_status")}
     else:
-        mapped = job.steps.get(key="map").checkpoint["answers"]
-        answer = next(row for row in mapped if row["part_key"] == question.part_key)
-        mapping = {
-            "answer_text": answer["extracted_answer_text"],
-            "mapping_confidence": answer["mapping_confidence"],
-            "extraction_status": answer["extraction_status"],
-            "extraction_reason": answer["extraction_reason"] or "",
-        }
-        text = mapping["answer_text"]
+        mapped = checked_mapping(
+            snapshot, job.steps.get(key="map").checkpoint, {q.part_key for q in questions}
+        )
+        answer = mapped[question.part_key]
+        text = answer.extracted_answer_text
+        mapping = mapped_fields(answer)
+        if snapshot["output_schema_version"] == 4:
+            # Preserve v4's exact checkpoint contract for admitted jobs.
+            mapping = {
+                "answer_text": text,
+                "mapping_confidence": answer.mapping_confidence,
+                "extraction_status": answer.extraction_status,
+                "extraction_reason": answer.extraction_reason or "",
+            }
     return score_answer(
         question,
         text,

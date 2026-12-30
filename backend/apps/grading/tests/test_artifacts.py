@@ -286,8 +286,8 @@ class GradingArtifactApiTests(JobExecutionMixin, APITestCase):
                     "part_key": "Q1",
                     "extracted_answer_text": "Mapped answer",
                     "extraction_status": "readable",
-                    "extraction_reason": None,
-                    "mapping_confidence": 0.9,
+                    "extraction_issue": None,
+                    "mapping_issue": None,
                 }
             ]
         }

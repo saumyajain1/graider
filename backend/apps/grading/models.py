@@ -156,15 +156,11 @@ class SubmissionAnswerPart(models.Model):
 
     answer_text = models.TextField(blank=True)
     extraction_status = models.CharField(
-        max_length=12, choices=ExtractionStatus.choices, blank=True
+        max_length=12, choices=ExtractionStatus.choices, default=ExtractionStatus.READABLE
     )
-    extraction_reason = models.TextField(blank=True)
-    mapping_confidence = models.DecimalField(
-        max_digits=4,
-        decimal_places=2,
-        blank=True,
-        null=True,
-    )
+    extraction_issue = models.TextField(blank=True, null=True)
+    mapping_issue = models.TextField(blank=True, null=True)
+    revision = models.PositiveBigIntegerField(default=1, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -163,6 +163,14 @@ Read `GET /api/assignments/{id}` and send only changed preferences in a JSON PAT
 
 Use the returned version for the next edit. On HTTP 409 (`stale_preferences`), reload and reconcile changes before resubmitting. Omitted settings are preserved. The policies array replaces the selection as a whole. Order is irrelevant and duplicates are rejected. Grading instructions allow 4,000 characters and feedback instructions 2,000. Longer migrated instructions survive unrelated edits. See the generated API schema for choices and [Grading](GRADING.md) for policy effects.
 
+### Saved answer upgrade
+
+Stop old web and worker processes and back up the database before applying `grading.0004_answer_issues`. Deploy the corresponding frontend, backend and worker together. Refresh open tabs. Existing mixed reasons move to `extraction_issue` and `mapping_issue` starts empty. A legacy number cannot establish a placement problem. Existing answers start at revision 1. Where old corrections left a status inconsistent with the saved text, the migration reconciles it while retaining the concern.
+
+New mapping uses prompt v4 and `mapping.v2`. The worker also understands prompt v3 and `mapping.v1` for admitted work. Grading checkpoint v5 stores the expanded saved answer contract. Earlier v4 jobs can finish using their original input checks. New jobs use the configured prompts.
+
+For rollback, stop admission, drain or cancel new jobs and export both issues and revisions first. Reversing to `grading 0003` removes the new mapping issue and revision fields. Restore from backup for exact recovery. The old nullable numeric column remains in storage for rollback, outside the active model and API. Remove it in a later migration after the compatibility window.
+
 ## Google sign-in and account administration
 
 Google login is optional; password accounts work without it. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), configure branding, an External audience and a Web application client. Request only `openid`, email and profile identity scopes. Separate development/production clients or projects keep callbacks and secrets distinct. Google's [OIDC documentation](https://developers.google.com/identity/openid-connect/openid-connect) describes the identity protocol.

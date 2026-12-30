@@ -14,7 +14,7 @@ OUTPUT_VERSIONS = {
     AIJob.Operation.QUESTIONS: 3,
     AIJob.Operation.REFERENCES: 1,
     AIJob.Operation.RUBRIC: 3,
-    AIJob.Operation.GRADE: 4,
+    AIJob.Operation.GRADE: 5,
     AIJob.Operation.BATCH: 1,
 }
 
@@ -84,16 +84,42 @@ def supported(job: AIJob) -> bool:
             or version != job.version
             or snapshot["operation"] != job.operation
             or type(snapshot["output_schema_version"]) is not int
-            or snapshot["output_schema_version"] != OUTPUT_VERSIONS[job.operation]
+            or (
+                snapshot["output_schema_version"] != OUTPUT_VERSIONS[job.operation]
+                and not (
+                    job.operation == AIJob.Operation.GRADE
+                    and snapshot["output_schema_version"] == 4
+                )
+            )
             or (version == 1 and snapshot["prompt_version"] != prompts.BASELINE_VERSION)
             or not isinstance(snapshot["configuration"], dict)
         ):
             return False
+        if job.operation == AIJob.Operation.GRADE and snapshot["output_schema_version"] == 5:
+            for row in snapshot["submission"].get("saved_answers", {}).values():
+                if (
+                    not {
+                        "text",
+                        "updated_at",
+                        "revision",
+                        "extraction_status",
+                        "extraction_issue",
+                        "mapping_issue",
+                    }
+                    <= row.keys()
+                ):
+                    return False
         tasks = required_tasks(snapshot)
         if version == SNAPSHOT_VERSION and snapshot["configuration"].keys() != set(tasks):
             return False
         for operation in tasks:
             task = frozen_task(snapshot, operation)
+            if (
+                operation == "answer_mapping"
+                and snapshot["output_schema_version"] == 4
+                and task.response_schema != "mapping.v1"
+            ):
+                return False
             if operation == "submission_grading" and task.prompt_version >= 4:
                 stored = snapshot["assignment"]["grading_preferences"]
                 if GradingPreferences.stored(stored).model_dump() != stored:

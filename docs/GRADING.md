@@ -45,11 +45,11 @@ Search by name or student number. Combine status, source, grade range or ungrade
 
 ### Which flags need action?
 
-| Flag       | What to check                                                                                                   | Effect                                                                                                      |
-| ---------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Extraction | Compare unclear handwriting, symbols or question placement with the upload. Edit the answer under its question. | Readable fragments still go to grading. The reason survives a correction and can remain after finalization. |
-| Grading    | Check the proposed scores and feedback. Clear the review flag after checking.                                   | An unresolved grading flag blocks finalization.                                                             |
-| Stale      | Check the listed change, such as a revised reference, rubric, mapped answer or deleted question.                | Published marks stay available for review and export. No automatic regrade or required acknowledgement.     |
+| Flag       | What to check                                                                                                   | Effect                                                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Extraction | Compare unclear handwriting, symbols or question placement with the upload. Edit the answer under its question. | Readable fragments still go to grading. Correcting the text clears the transcription concern. A separate question match concern survives. |
+| Grading    | Check the proposed scores and feedback. Clear the review flag after checking.                                   | An unresolved grading flag blocks finalization.                                                                                           |
+| Stale      | Check the listed change, such as a revised reference, rubric, mapped answer or deleted question.                | Published marks stay available for review and export. No automatic regrade or required acknowledgement.                                   |
 
 A question can count in all three columns. Shared grading instructions or a model or prompt change can affect many AI grades at once. Teacher-only grades are independent of AI model changes. Successful regrading against current inputs clears the corresponding stale warning. Dismiss a removed-question notice separately or regrade the full submission successfully.
 
@@ -116,7 +116,7 @@ flowchart TD
     Guard --> Publish["Publish every result for this student in one transaction"]
 ```
 
-**Mapping.** One request matches the full student text or original PDF to all scored questions and shared context. Missing, duplicate or unknown keys fail validation. Readable, partial, blank and unreadable answers stay distinct. The prompt asks for every mistake, line break and intermediate step to be preserved. Unclear handwriting gets a reason separate from the transcription. Handwriting accuracy remains unmeasured.
+**Mapping.** One request matches the full student text or original PDF to all scored questions and shared context. Missing, duplicate or unknown keys fail validation. Readable, partial, blank and unreadable answers stay distinct. The prompt asks for every mistake, line break and intermediate step to be preserved. The review groups two independent concerns under **Extraction issues**. **Transcription** describes difficulty reading the text or math. **Question match** identifies uncertain placement, for example a missing page label. An answer with both counts once on the roster. Choose **Check transcription** to focus the answer or **Compare with original submission** to inspect the source. Correcting text increments the saved revision, preserves the original and leaves any placement concern visible. Handwriting accuracy remains unmeasured.
 
 **Assignment preferences.** Existing assignments start with their old descriptions copied into grading instructions. New assignments start with empty instructions. Editing the description now changes the summary only. On **Rubric**, expand **Grading preferences** to edit these settings. Use **Insert example** in an empty field for an editable starting point. **Reset to defaults** prepares a draft. **Cancel** drops preference edits only. **Save preferences** applies them without running AI. **Save and continue** also saves pending rubric edits. Generating criteria leaves preference drafts alone. If someone else saved preferences, compare their values before keeping your edits or cancel to use the latest settings.
 
@@ -136,7 +136,7 @@ Submission score = sum of question scores once every scored question has a score
 Assignment maximum = sum of scored question maxima
 ```
 
-Blank and unreadable answers receive zero and explanatory feedback without a grading call. A legible fragment still goes to the grader. Ten answered questions typically use one mapping and ten scoring calls. A full regrade with saved answers skips mapping. [Configuration and token reservations](SETUP.md#upload-limits-and-ai-costs) determine what the worker can admit.
+Blank and unreadable answers receive zero and explanatory feedback without a grading call. New automatic zeros carry 5/5 on each criterion for applying the zero rule. This describes the rule application only. An unreadable response still needs a transcription check. A legible fragment still goes to the grader. Regrading retains the distinction between blank and unreadable work and keeps the two concerns separate. Ten answered questions typically use one mapping and ten scoring calls. A full regrade with saved answers skips mapping. [Configuration and token reservations](SETUP.md#upload-limits-and-ai-costs) determine what the worker can admit.
 
 ## Concurrency and publication
 

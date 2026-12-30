@@ -601,7 +601,8 @@ def main():
                     == 100
                 )
                 assert sum(
-                    row["schema"] == "SubmissionAnswerMappingSchema" and row["event"] == "start"
+                    row["schema"] in ("SubmissionAnswerMappingSchema", "AnswerMappingV2")
+                    and row["event"] == "start"
                     for row in dispatches
                 ) == (10 if args.grading_only else 0)
                 begun = {

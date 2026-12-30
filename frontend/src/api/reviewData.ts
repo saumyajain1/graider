@@ -35,10 +35,17 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
         typeof answer.question_part_id === 'number' &&
         typeof answer.answer_text === 'string' &&
         typeof answer.updated_at === 'string' &&
-        typeof answer.extraction_reason === 'string' &&
-        ['', 'readable', 'partial', 'blank', 'unreadable'].includes(
-          String(answer.extraction_status),
-        ),
+        Number.isSafeInteger(answer.revision) &&
+        Number(answer.revision) > 0 &&
+        (answer.extraction_issue === null || typeof answer.extraction_issue === 'string') &&
+        (answer.mapping_issue === null || typeof answer.mapping_issue === 'string') &&
+        Boolean(answer.answer_text.trim()) ===
+          (answer.extraction_status === 'partial' || answer.extraction_status === 'readable') &&
+        (!(answer.extraction_status === 'partial' || answer.extraction_status === 'unreadable') ||
+          Boolean(answer.extraction_issue?.trim())) &&
+        (answer.extraction_status !== 'blank' || answer.extraction_issue === null) &&
+        typeof answer.extraction_status === 'string' &&
+        ['readable', 'partial', 'blank', 'unreadable'].includes(String(answer.extraction_status)),
     ) &&
     Array.isArray(value.questions) &&
     value.questions.every(
@@ -76,6 +83,11 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
             record(row) &&
             typeof row.criterion_id === 'number' &&
             score(row.score) &&
+            ((row.origin === undefined && row.confidence === undefined) ||
+              (row.origin === 'automatic' &&
+                row.confidence === 5 &&
+                row.score !== null &&
+                Number(row.score) === 0)) &&
             typeof row.feedback === 'string',
         ),
     )

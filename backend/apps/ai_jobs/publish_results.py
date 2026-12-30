@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from ai.operations import from_snapshot
 from common.fingerprints import fingerprint
 
 from apps.assignments.models import Assignment, QuestionPart
@@ -13,9 +14,10 @@ from apps.grading.models import (
 )
 from apps.grading.services.review import calculate_submission_total
 from apps.grading.services.saved_work import flag_rubric_change, refresh_totals, remove_work
-from apps.grading.services.scoring import criterion_total
+from apps.grading.services.scoring import automatic_zero, criterion_total
 
 from .job_inputs import capture_inputs, inputs_unchanged
+from .mapping import checked_mapping, mapped_fields
 from .models import AIJob
 from .recipes import frozen_task, required_tasks
 
@@ -152,21 +154,34 @@ def publish(job):
                 )
         return {"assignment_id": job.assignment_id}
     submission = job.submission
+    questions = {q.id: q for q in from_snapshot(snapshot).questions}
+    mapping = (
+        checked_mapping(snapshot, checkpoints["map"], {q.part_key for q in questions.values()})
+        if "answer_mapping" in tasks
+        else None
+    )
     for key, data in checkpoints.items():
         if key == "map":
             continue
         question_id = data["question_id"]
-        if "answer_text" in data:
-            SubmissionAnswerPart.objects.update_or_create(
-                submission=submission,
-                question_part_id=question_id,
-                defaults={
-                    "answer_text": data["answer_text"],
-                    "mapping_confidence": data["mapping_confidence"],
-                    "extraction_status": data["extraction_status"],
-                    "extraction_reason": data["extraction_reason"],
-                },
+        question = questions[question_id]
+        if mapping is not None:
+            fields = mapped_fields(mapping[question.part_key])
+            if fields["answer_text"] != data["answer_text"]:
+                raise ValueError("Graded text differs from the saved mapping.")
+            SubmissionAnswerPart.objects.create(
+                submission=submission, question_part_id=question_id, **fields
             )
+        else:
+            fields = snapshot["submission"]["saved_answers"][str(question_id)]
+        if snapshot["output_schema_version"] == 4 and "Grading model" not in data["grading_inputs"]:
+            # Older regrade checkpoints omitted the reading status. The original
+            # text and timestamp have already been checked under the row lock.
+            status = (
+                fields.get("extraction_status")
+                or submission.answer_parts.get(question_part_id=question_id).extraction_status
+            )
+            data = automatic_zero(question, {"extraction_status": status})
         maximum = QuestionPart.objects.get(pk=question_id).max_marks
         result, _ = GradingResult.objects.get_or_create(
             submission=submission,

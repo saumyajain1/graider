@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from ai.adapters import ProviderResult
 from ai.output_schemas import (
+    AnswerMappingV2,
     GeneratedQuestionGradeSchema,
     GeneratedQuestionSetSchema,
     GeneratedReferenceAnswerSchema,
@@ -64,19 +65,24 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             if isinstance(failure, ProviderResult):
                 return failure
         schema = request.response_format
-        if schema == SubmissionAnswerMappingSchema:
+        if schema in (SubmissionAnswerMappingSchema, AnswerMappingV2):
             output = {
                 "answers": [
                     {
                         "part_key": q.part_key,
                         "extracted_answer_text": "2+2=4",
                         "extraction_status": "readable",
-                        "extraction_reason": None,
-                        "mapping_confidence": 0.9,
+                        "extraction_issue": None,
+                        "mapping_issue": None,
                     }
                     for q in self.assignment.question_parts.filter(part_type="question")
                 ]
             }
+            if schema == SubmissionAnswerMappingSchema:
+                for answer in output["answers"]:
+                    answer["extraction_reason"] = answer.pop("extraction_issue")
+                    answer.pop("mapping_issue")
+                    answer["mapping_confidence"] = 0.9
         elif schema == GeneratedQuestionGradeSchema:
             output = {
                 "criteria": [
@@ -191,7 +197,9 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         check([])
 
     def test_blank_zero_ignores_policy_and_model_changes(self):
-        self.submission.answer_parts.create(question_part=self.question, answer_text="")
+        self.submission.answer_parts.create(
+            question_part=self.question, extraction_status="blank", answer_text=""
+        )
         self.enqueue()
         self.patch_preferences({"grading_instructions": "Use units"})
         self.drain()
@@ -302,6 +310,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         snapshot = job.input_snapshot
         snapshot.update(
             snapshot_version=1,
+            output_schema_version=4,
             prompt_version=3,
             configuration={
                 "answer_mapping": {"model": "gpt-5.4-mini", "reasoning_effort": "low"},
@@ -320,8 +329,55 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(provenance["prompt_version"], 3)
         self.assertEqual(provenance["model"], "gpt-5.4-mini")
 
+    def test_pre_upgrade_saved_unreadable_regrade_uses_locked_original_status(self):
+        self.submission.answer_parts.create(
+            question_part=self.question,
+            answer_text="",
+            extraction_status="unreadable",
+            extraction_issue="Page two is blurred",
+        )
+        job = self.enqueue()
+        snapshot = job.input_snapshot
+        snapshot["output_schema_version"] = 4
+        saved = snapshot["submission"]["saved_answers"]
+        key = str(self.question.pk)
+        saved[key] = {field: saved[key][field] for field in ("text", "updated_at")}
+        AIJob.objects.filter(pk=job.pk).update(
+            input_snapshot=snapshot, input_fingerprint=fingerprint(snapshot)
+        )
+        self.drain()
+        self.assertEqual(self.calls, [])
+        self.assertIn("No readable work", GradingResult.objects.get().feedback)
+
+    def test_malformed_saved_status_is_rejected_before_dispatch(self):
+        from rest_framework.exceptions import ValidationError
+
+        self.submission.answer_parts.create(
+            question_part=self.question, answer_text="x", extraction_status="blank"
+        )
+        with self.assertRaises(ValidationError):
+            self.enqueue()
+        self.assertFalse(self.calls)
+
+    def test_mapping_checkpoint_rejects_replaced_keys_before_grading(self):
+        job = self.enqueue()
+        self.run_step()
+        step = job.steps.get(key="map")
+        self.assertEqual(job.input_snapshot["output_schema_version"], 5)
+        self.assertEqual(
+            job.input_snapshot["configuration"]["answer_mapping"]["response_schema"], "mapping.v2"
+        )
+        self.assertNotIn("mapping_confidence", step.checkpoint["answers"][0])
+        step.checkpoint["answers"][0]["part_key"] = "Q404"
+        step.save(update_fields=["checkpoint"])
+        self.drain()
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(GradingResult.objects.exists())
+
     def test_zero_for_saved_blank_needs_no_provider_settings(self):
-        self.submission.answer_parts.create(question_part=self.question, answer_text="")
+        self.submission.answer_parts.create(
+            question_part=self.question, extraction_status="blank", answer_text=""
+        )
         with patch.dict(os.environ, OPENAI_API_KEY="", OPENAI_GRADING_REASONING_EFFORT="invalid"):
             job = self.enqueue()
             self.assertEqual(job.input_snapshot["configuration"], {})
@@ -454,7 +510,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             if request.response_format == GeneratedQuestionGradeSchema:
                 self.question = other if "Answer for two" in request.user_prompt else first
             result = self.provider(request)
-            if request.response_format == SubmissionAnswerMappingSchema:
+            if request.response_format == AnswerMappingV2:
                 parsed = request.response_format.model_validate_json(result.text)
                 for item in parsed.answers:
                     item.extracted_answer_text = (

@@ -144,7 +144,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         answers = self.ai_outputs["answer_mapping"]["answers"]
         answers[0].update(
             extraction_status="partial",
-            extraction_reason="Unclear last word.",
+            extraction_issue="Unclear last word.",
+            mapping_issue="Page 2 precedes page 1.",
             extracted_answer_text="Private mapped fragment",
         )
         answers.append(
@@ -153,7 +154,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
                 part_key="Q2",
                 extracted_answer_text="",
                 extraction_status="blank",
-                extraction_reason=None,
+                extraction_issue=None,
+                mapping_issue=None,
             )
         )
         self.ai_outputs["submission_grading"] = LLMGenerationError("Synthetic interruption")
@@ -216,7 +218,8 @@ class SavedWorkTests(JobExecutionMixin, APITestCase):
         review = self.client.get(self.review_url).data
         self.assertEqual(review["submission"]["total_score"], "2.50")
         self.assertEqual(review["grading_results"][0]["feedback"], "Teacher summary.")
-        self.assertEqual(review["answer_parts"][0]["extraction_reason"], "Unclear last word.")
+        self.assertEqual(review["answer_parts"][0]["extraction_issue"], "Unclear last word.")
+        self.assertEqual(review["answer_parts"][0]["mapping_issue"], "Page 2 precedes page 1.")
         result = self.export()
         self.assertEqual(result["total_score"], review["submission"]["total_score"])
         self.assertEqual(result["Q1_feedback"], review["grading_results"][0]["feedback"])

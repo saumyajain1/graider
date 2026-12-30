@@ -99,12 +99,16 @@ test('review loads partial work and accepts an answer cleared by the teacher', (
     question_part_id: 3,
     answer_text: '42',
     extraction_status: 'partial',
-    extraction_reason: 'Unclear second line',
+    extraction_issue: 'Unclear second line',
+    mapping_issue: null,
+    revision: 1,
     updated_at: '2026-10-01T12:00:00Z',
   }
   review.answer_parts = [answer]
   assert.equal(isSubmissionGrading(review), true)
   answer.answer_text = ''
+  answer.extraction_status = 'blank'
+  answer.extraction_issue = null
   assert.equal(isSubmissionGrading(review), true)
   answer.extraction_status = 'unknown'
   assert.equal(isSubmissionGrading(review), false)
@@ -114,4 +118,30 @@ test('a missing grade version cannot be mistaken for a new manual grade', () => 
   const data = graded()
   delete data.grading_results[0].updated_at
   assert.equal(isSubmissionGrading(data), false)
+})
+
+test('mapped answers require distinct nullable issues and a saved revision', () => {
+  const data = ungraded()
+  const answer = {
+    question_part_id: 3,
+    answer_text: 'x',
+    extraction_status: 'readable',
+    mapping_issue: 'Two labels',
+    extraction_issue: null,
+    revision: 1,
+    updated_at: '2026-10-01T12:00:00Z',
+  }
+  data.answer_parts = [answer]
+  assert.equal(isSubmissionGrading(data), true)
+  for (const bad of [
+    { revision: 0 },
+    { revision: 1.1 },
+    { mapping_issue: 0.8 },
+    { extraction_issue: {} },
+    { answer_text: '' },
+    { extraction_status: 'partial' },
+  ]) {
+    data.answer_parts = [{ ...answer, ...bad }]
+    assert.equal(isSubmissionGrading(data), false)
+  }
 })

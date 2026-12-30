@@ -56,7 +56,7 @@ def reply(request):
     time.sleep(
         float(os.environ.get("GRAIDER_VERIFY_SLOW_DELAY" if slow else "GRAIDER_VERIFY_DELAY", "0"))
     )
-    if schema == "SubmissionAnswerMappingSchema":
+    if schema in ("SubmissionAnswerMappingSchema", "AnswerMappingV2"):
         output = {
             "answers": [
                 {
@@ -64,8 +64,11 @@ def reply(request):
                     "extracted_answer_text": ("SLOW_STUDENT " if slow else "")
                     + "2+2=4; addition is shown.",
                     "extraction_status": "readable",
-                    "extraction_reason": None,
-                    "mapping_confidence": 0.98,
+                    **(
+                        {"extraction_reason": None, "mapping_confidence": 0.98}
+                        if schema == "SubmissionAnswerMappingSchema"
+                        else {"extraction_issue": None, "mapping_issue": None}
+                    ),
                 }
                 for key in re.findall(r"internal_key=([^\s]+)", prompt)
             ]

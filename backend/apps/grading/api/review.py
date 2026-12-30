@@ -1,3 +1,4 @@
+from ai.output_schemas import valid_transcription
 from common.math_text import validate_math
 from common.uploads import (
     check_text_length,
@@ -41,6 +42,13 @@ class MappedAnswerEditSerializer(StrictWriteFields, serializers.Serializer):
     answer_text = serializers.CharField(
         allow_blank=True, trim_whitespace=False, validators=[validate_math]
     )
+
+    def validate_answer_text(self, value):
+        try:
+            return valid_transcription(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from None
+
     updated_at = serializers.DateTimeField()
 
 
@@ -54,14 +62,17 @@ class SubmissionAnswerPartSerializer(serializers.ModelSerializer):
             "question_part_id",
             "answer_text",
             "extraction_status",
-            "extraction_reason",
-            "mapping_confidence",
+            "extraction_issue",
+            "mapping_issue",
+            "revision",
             "created_at",
             "updated_at",
         )
 
 
 class CriterionResultSerializer(serializers.Serializer):
+    origin = serializers.ChoiceField(choices=["automatic"], required=False)
+    confidence = serializers.IntegerField(min_value=5, max_value=5, required=False)
     criterion_id = serializers.IntegerField()
     title = serializers.CharField(allow_blank=True)
     description = serializers.CharField()
@@ -185,6 +196,9 @@ class GradingResultReviewSerializer(StrictWriteFields, serializers.Serializer):
         for row in rows:
             edit = incoming[row["criterion_id"]]
             if "score" in edit:
+                if edit["score"] is None or edit["score"] != 0:
+                    row.pop("origin", None)
+                    row.pop("confidence", None)
                 row["score"] = str(edit["score"]) if edit["score"] is not None else None
             if "feedback" in edit:
                 row["feedback"] = edit["feedback"]
@@ -294,7 +308,18 @@ class MappedAnswerEditView(TeacherScopedArtifactView):
             )
         if answer_text != part.answer_text:
             part.answer_text = answer_text
-            part.save(update_fields=("answer_text", "updated_at"))
+            part.extraction_status = "readable" if answer_text.strip() else "blank"
+            part.extraction_issue = None
+            part.revision += 1
+            part.save(
+                update_fields=(
+                    "answer_text",
+                    "extraction_status",
+                    "extraction_issue",
+                    "revision",
+                    "updated_at",
+                )
+            )
             result = (
                 submission.grading_results.select_for_update()
                 .filter(question_part_id=question_id)

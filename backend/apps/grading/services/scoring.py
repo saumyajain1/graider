@@ -106,19 +106,7 @@ def score_answer(question, text, mapping, configuration, service):
             grade.needs_review,
         )
     else:
-        criteria = criterion_snapshots(question)
-        feedback = (
-            "No readable work was available for this question."
-            if mapping.get("extraction_status") == "unreadable"
-            else "No answer found for this question."
-        )
-        reasoning, confidence, needs_review = (
-            "No usable answer was present in the submission.",
-            1,
-            False,
-        )
-        for criterion in criteria:
-            criterion.update(score="0", feedback=feedback)
+        return automatic_zero(question, mapping)
     return {
         "question_id": question.id,
         "grading_inputs": grade_fingerprints(question, configuration),
@@ -128,4 +116,26 @@ def score_answer(question, text, mapping, configuration, service):
         "reasoning": reasoning,
         "confidence": confidence,
         "needs_review": needs_review,
+    }
+
+
+def automatic_zero(question, mapping):
+    unreadable = mapping.get("extraction_status") == "unreadable"
+    feedback = (
+        "No readable work was available for this question."
+        if unreadable
+        else "No answer found for this question."
+    )
+    criteria = criterion_snapshots(question)
+    for criterion in criteria:
+        criterion.update(score="0", feedback=feedback, origin="automatic", confidence=5)
+    return {
+        "question_id": question.id,
+        "grading_inputs": grade_fingerprints(question, None),
+        **mapping,
+        "criteria": criteria,
+        "feedback": feedback,
+        "reasoning": feedback,
+        "confidence": None,
+        "needs_review": False,
     }

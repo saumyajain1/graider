@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 from ai.adapters import ProviderResult
 from ai.output_schemas import (
+    AnswerMappingV2,
     GeneratedQuestionGradeSchema,
-    SubmissionAnswerMappingSchema,
 )
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
@@ -269,15 +269,15 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         def provider(request):
             self.assertFalse(connection.in_atomic_block)
             schema = request.response_format
-            if schema == SubmissionAnswerMappingSchema:
+            if schema == AnswerMappingV2:
                 data = {
                     "answers": [
                         {
                             "part_key": "Q1",
                             "extracted_answer_text": "4",
                             "extraction_status": "readable",
-                            "extraction_reason": None,
-                            "mapping_confidence": 0.9,
+                            "extraction_issue": None,
+                            "mapping_issue": None,
                         }
                     ]
                 }

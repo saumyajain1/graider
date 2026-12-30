@@ -9,14 +9,17 @@ export type SubmissionAnswerPart = {
   id: number
   question_part_id: number
   answer_text: string
-  extraction_status: 'readable' | 'partial' | 'blank' | 'unreadable' | ''
-  extraction_reason: string
-  mapping_confidence: string | null
+  extraction_status: 'readable' | 'partial' | 'blank' | 'unreadable'
+  extraction_issue: string | null
+  mapping_issue: string | null
+  revision: number
   created_at: string
   updated_at: string
 }
 
 export type CriterionResult = {
+  origin?: 'automatic'
+  confidence?: 5
   criterion_id: number
   title: string
   description: string
