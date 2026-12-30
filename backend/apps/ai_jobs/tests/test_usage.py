@@ -1,44 +1,38 @@
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Barrier
-from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
-import httpx
+from ai.adapters import ProviderResult
 from ai.exceptions import (
     LLMConfigurationError,
     LLMGenerationError,
     LLMSpendLimitError,
 )
-from ai.providers import OpenAIChatService
+from ai.providers import ProviderService
 from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase, override_settings
-from openai import APITimeoutError, RateLimitError
 from pydantic import BaseModel
 
 from apps.accounts.models import User
 from apps.ai_jobs import usage as usage_service
 from apps.ai_jobs.usage import LLMQuotaExceeded, finish_usage, reserve_usage
 from apps.grading.models import LLMQuotaLock, LLMUsage
+from config.ai_config import resolve_task
 
 
 class Reply(BaseModel):
     answer: str
 
 
-def completion(*, prompt_tokens=120, completion_tokens=40, total_tokens=160, request_id="req_test"):
-    return SimpleNamespace(
-        choices=[
-            SimpleNamespace(message=SimpleNamespace(parsed=Reply(answer="done"), refusal=None))
-        ],
-        usage=SimpleNamespace(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-        ),
-        _request_id=request_id,
+def completion():
+    return ProviderResult(
+        Reply(answer="done").model_dump_json(),
+        usage=dict(input_tokens=120, output_tokens=40, total_tokens=160),
+        request_id="req_test",
     )
 
 
@@ -48,21 +42,18 @@ class LLMUsageTests(TestCase):
             email="teacher@example.com", full_name="Teacher", password="StrongPass123!"
         )
         self.provider_parse = Mock(return_value=completion())
-        client = SimpleNamespace(
-            chat=SimpleNamespace(completions=SimpleNamespace(parse=self.provider_parse))
-        )
         self.accounting = Mock(
             reserve=reserve_usage,
             finish=lambda usage, output=None, **kwargs: finish_usage(usage, **kwargs),
         )
-        self.service = OpenAIChatService(client=client)
+        self.service = ProviderService(client=self.provider_parse)
 
     def make_request(self):
         return self.service.parse(
             accounting=self.accounting,
             user=self.user,
             operation="reference_answer",
-            model="gpt-5.4-mini",
+            config=resolve_task("reference_answer").model_copy(update={"model": "gpt-5.4-mini"}),
             response_format=Reply,
             system_prompt="Answer carefully.",
             user_prompt="What is osmosis?",
@@ -71,12 +62,12 @@ class LLMUsageTests(TestCase):
     def test_records_actual_usage_and_caps_output_without_holding_quota_transaction(self):
         baseline_atomic_depth = len(connection.atomic_blocks)
 
-        def provider_call(**kwargs):
+        def provider_call(request):
             self.assertEqual(len(connection.atomic_blocks), baseline_atomic_depth)
             pending = LLMUsage.objects.get()
             self.assertEqual(pending.status, LLMUsage.Status.PENDING)
             self.assertGreater(pending.reserved_tokens, 0)
-            self.assertEqual(kwargs["max_completion_tokens"], 3072)
+            self.assertEqual(request.config.max_output_tokens, 3072)
             return completion()
 
         self.provider_parse.side_effect = provider_call
@@ -107,14 +98,14 @@ class LLMUsageTests(TestCase):
                     accounting=self.accounting,
                     user=self.user,
                     operation=operation,
-                    model="gpt-6-luna",
+                    config=resolve_task(operation),
                     response_format=Reply,
                     system_prompt="Follow the task instructions.",
                     user_prompt="Student answer text.",
                 )
-                kwargs = self.provider_parse.call_args.kwargs
-                self.assertEqual(kwargs["model"], "gpt-6-luna")
-                self.assertEqual(kwargs["reasoning_effort"], expected_effort)
+                config = self.provider_parse.call_args.args[0].config
+                self.assertEqual(config.model, "gpt-6-luna")
+                self.assertEqual(config.reasoning_effort, expected_effort)
         self.assertEqual(LLMUsage.objects.count(), 2)
 
     def test_question_reasoning_can_be_lowered_via_environment(self):
@@ -123,12 +114,12 @@ class LLMUsageTests(TestCase):
                 accounting=self.accounting,
                 user=self.user,
                 operation="question_generation",
-                model="gpt-6-luna",
+                config=resolve_task("question_generation"),
                 response_format=Reply,
                 system_prompt="Extract the question.",
                 user_prompt="1. What is osmosis?",
             )
-        self.assertEqual(self.provider_parse.call_args.kwargs["reasoning_effort"], "low")
+        self.assertEqual(self.provider_parse.call_args.args[0].config.reasoning_effort, "low")
 
     def test_invalid_reasoning_does_not_reserve_usage_or_call_openai(self):
         for value in ("minimal", "", "turbo"):
@@ -235,13 +226,7 @@ class LLMUsageTests(TestCase):
             )
 
     def test_provider_spend_limit_error_releases_reservation_and_returns_safe_message(self):
-        request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
-        response = httpx.Response(429, request=request, headers={"x-request-id": "req_limit"})
-        self.provider_parse.side_effect = RateLimitError(
-            "Sensitive provider message",
-            response=response,
-            body={"code": "project_spend_limit_exceeded"},
-        )
+        self.provider_parse.return_value = ProviderResult(outcome="quota", request_id="req_limit")
 
         with self.assertRaises(LLMSpendLimitError):
             self.make_request()
@@ -251,8 +236,7 @@ class LLMUsageTests(TestCase):
         self.assertEqual(row.provider_request_id, "req_limit")
 
     def test_timeout_keeps_reservation_when_provider_usage_is_uncertain(self):
-        request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
-        self.provider_parse.side_effect = APITimeoutError(request=request)
+        self.provider_parse.return_value = ProviderResult(outcome="uncertain")
         with self.assertRaises(LLMGenerationError):
             self.make_request()
         row = LLMUsage.objects.get()
@@ -260,19 +244,14 @@ class LLMUsageTests(TestCase):
         self.assertGreater(row.reserved_tokens, 0)
 
     def test_missing_provider_usage_keeps_conservative_reservation(self):
-        result = completion()
-        result.usage = None
-        self.provider_parse.return_value = result
+        self.provider_parse.return_value = replace(completion(), usage=None)
         self.make_request()
         row = LLMUsage.objects.get()
         self.assertEqual(row.status, LLMUsage.Status.UNMETERED)
         self.assertGreater(row.reserved_tokens, 0)
 
     def test_model_refusal_still_counts_reported_usage(self):
-        result = completion()
-        result.choices[0].message.refusal = "Sensitive provider refusal"
-        result.choices[0].message.parsed = None
-        self.provider_parse.return_value = result
+        self.provider_parse.return_value = replace(completion(), outcome="refused")
         with self.assertRaises(LLMGenerationError):
             self.make_request()
         row = LLMUsage.objects.get()

@@ -20,7 +20,7 @@ from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.grading.models import GradingResult, LLMQuotaLock, LLMUsage
-from config.ai_config import OPERATION_OUTPUT_CAPS
+from config.ai_config import TASKS
 
 from ..execution import execute_recipe
 from ..job_management import JobConflict, retry_job
@@ -293,7 +293,7 @@ class ProcessRecoveryTests(JobFixtures, TransactionTestCase):
             captured["system_prompt"],
             captured["user_prompt"],
             captured["response_format"],
-            min(settings.GRAIDER_MAX_OUTPUT_TOKENS, OPERATION_OUTPUT_CAPS[captured["operation"]]),
+            min(settings.GRAIDER_MAX_OUTPUT_TOKENS, TASKS[captured["operation"]].output_tokens),
         )
         child, marker, _ = self.start(
             "single", "dispatch", GRAIDER_GLOBAL_MONTHLY_TOKENS=str(allowance)

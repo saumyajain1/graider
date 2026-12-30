@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/saumyajain1/graider/main/compose.ya
 curl -fsSL https://raw.githubusercontent.com/saumyajain1/graider/main/.env.example -o .env
 ```
 
-Set a unique `DJANGO_SECRET_KEY` in `.env`. Add `OPENAI_API_KEY` to use AI, or leave it blank for manual workflows. Keep database/storage credentials blank for local use.
+Set a unique `DJANGO_SECRET_KEY` in `.env`. For AI, configure the [selected providers](#ai-providers). Manual workflows work without either key. Keep database/storage credentials blank for local use.
 
 ```sh
 docker compose up -d
@@ -37,7 +37,7 @@ python -m pip install -r backend/requirements.txt -c backend/requirements.lock
 npm ci --prefix frontend
 ```
 
-Set a unique secret and an optional OpenAI key. Keep `DATABASE_URL` and storage credentials empty for SQLite/local files. Use three terminals, activating the virtual environment in each Python terminal:
+Set a unique secret and optional AI provider keys. Keep `DATABASE_URL` and storage credentials empty for SQLite/local files. Use three terminals, activating the virtual environment in each Python terminal:
 
 ```sh
 # Terminal 1: HTTP API
@@ -72,7 +72,7 @@ npm run build --prefix frontend
 
 ```sh
 export PYTHON_DOTENV_DISABLED=1 DJANGO_DEBUG=true DJANGO_SECRET_KEY=local-disposable-tests
-export AWS_ENDPOINT_URL_S3= AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= OPENAI_API_KEY=
+export AWS_ENDPOINT_URL_S3= AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= OPENAI_API_KEY= ANTHROPIC_API_KEY=
 export RUN_DIR="$(mktemp -d)"
 export GRAIDER_AI_WAKE_SOCKET="$RUN_DIR/jobs.sock"
 cd backend
@@ -111,14 +111,38 @@ Render's [prebuilt-image documentation](https://render.com/docs/deploying-an-ima
 | `GRAIDER_USER_AI_REQUESTS_PER_MINUTE`                                        | `120`; token budgets remain unchanged.                                                                    |
 | `GUNICORN_WORKERS`, `GUNICORN_THREADS`                                       | `1`, `4`                                                                                                  |
 | `GRAIDER_AI_METRICS`                                                         | `false`; optionally enable numeric AI timing/resource logs. Prompts, answers and credentials are omitted. |
-| `OPENAI_API_KEY`                                                             | Dedicated project key with access to the configured models                                                |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`                                        | Supply a dedicated key for each selected provider                                                         |
 | `FRONTEND_URL`, `DJANGO_CORS_ALLOWED_ORIGINS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Empty for a single-origin deployment                                                                      |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                   | Optional matching production Google client                                                                |
 | `BREVO_API_KEY`, `GRAIDER_FROM_EMAIL`                                        | Optional verified email configuration for password recovery                                               |
 
 Other settings retain the defaults in `.env.example`. Existing explicit environment values override code defaults. The `AWS_` names belong to the S3-compatible client; use Neon credentials rather than AWS credentials. Keep the bucket private.
 
-Model and reasoning settings are grouped by task. The current defaults select GPT-6 Luna, medium reasoning for extraction/artifacts/grading and low for mapping/question repair. Use model identifiers and reasoning levels supported by your account. Application token/rate quotas complement the provider project's spending controls; they do not independently enforce a dollar-denominated budget. The demo's dedicated project was configured with a $5 monthly hard cap and lower-usage alerts.
+## AI providers
+
+The default is OpenAI. Set only the keys needed for the tasks you run. A mixed deployment needs both keys. Configure the web service and worker together and restart both. To use Claude for every task, set
+
+```dotenv
+GRAIDER_AI_PROFILE="claude_primary"
+```
+
+| Profile          | API model ID                                                                        | Key                 | LangChain integration                                                              |
+| ---------------- | ----------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------- |
+| `openai_primary` | [`gpt-6-luna`](https://developers.openai.com/api/docs/models/gpt-6-luna)            | `OPENAI_API_KEY`    | [ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai)       |
+| `openai_mini`    | [`gpt-5.4-mini`](https://developers.openai.com/api/docs/models/gpt-5.4-mini)        | `OPENAI_API_KEY`    | ChatOpenAI                                                                         |
+| `claude_primary` | [`claude-haiku-5-5`](https://platform.claude.com/docs/en/models/haiku-5-5/overview) | `ANTHROPIC_API_KEY` | [ChatAnthropic](https://docs.langchain.com/oss/python/integrations/chat/anthropic) |
+
+[The task table](../backend/config/ai_config.py) sets prompt versions, effort, timeouts, output limits and optional profile overrides. The [prompt registry](../backend/ai/prompts.py) pairs each version with its schema. Extraction uses low effort. Mapping, reference answers, rubric generation and scoring use medium. Both primary models support these choices. Thinking consumes output tokens, so monitor truncation and usage on representative work before raising caps. The global `GRAIDER_MAX_OUTPUT_TOKENS` can lower any task allowance.
+
+For a single exception, set `GRAIDER_AI_SUBMISSION_GRADING_PROFILE=openai_primary` alongside the Claude setting above. The prefix `GRAIDER_AI_<OPERATION>_` accepts `PROFILE`, `REASONING_EFFORT`, `PROMPT_VERSION`, `OUTPUT_TOKENS` and `TIMEOUT_SECONDS`. Operations are `QUESTION_GENERATION`, `REFERENCE_ANSWER`, `RUBRIC_GENERATION`, `ANSWER_MAPPING` and `SUBMISSION_GRADING`. Task environment profiles win over task source profiles, then the deployment environment profile. Without a named override, legacy OpenAI model variables still apply. For OpenAI, task effort and timeout overrides take precedence over legacy effort and timeout variables, then source defaults. Claude ignores all OpenAI variables. Graider permits low and medium for Haiku and retains the wider OpenAI effort range for compatibility.
+
+**Upgrading**. Remove obsolete `OPENAI_*_MODEL`, `OPENAI_*_REASONING_EFFORT` and `OPENAI_TIMEOUT_SECONDS` values from each environment to inherit source defaults. In particular, older environments set extraction to medium and mapping to low. Check the actual Render service environment even after updating the Blueprint. [render.yaml](../render.yaml) configures infrastructure and production overrides. [.env.example](../.env.example) is a local template. A private `.env.render` file has no automatic deployment effect. Import reviewed production settings through the Render dashboard if needed. Keep private files out of Git.
+
+The worker prepares configured clients with available credentials before accepting jobs. Credentials, model and timeout distinguish clients. Each call supplies its own effort, output cap, schema and input. This reuses connections without reusing answers. Startup sends no provider requests. The web process does not need to load either SDK. Run [the capacity script](../scripts/check_ai_job_capacity.py) with `--provider openai` or `--provider claude` for separate simulated runs. Use `--grading-only` to report startup separately and omit `--warm-start` to constrain startup as well as grading. The script intercepts SDK HTTP traffic locally and measures application overhead with artificial delays. It cannot compare model speed or quality.
+
+Each step makes one structured request per attempt. [OpenAI Responses](https://developers.openai.com/api/docs/guides/your-data) uses `store=false`. [Claude Messages](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) uses native JSON schema output. Both accept inline files for extraction and matching. Check [OpenAI file limits](https://developers.openai.com/api/docs/guides/file-inputs) and [Claude PDF limits](https://platform.claude.com/docs/en/build-with-claude/pdf-support) before changing local limits. Graider additionally caps AI reads at 49,000,000 bytes. These settings do not guarantee deletion or zero provider retention. Verify your agreements before sending work. The test suite simulates HTTP responses and does not verify access to live models.
+
+A new action, including regrading an existing answer, uses the current settings. Retry or resume keeps the admitted job's provider, model and prompt. Keep old credentials available until pending work drains. Saved responses from Chat Completions can still publish without another request. Remaining supported OpenAI steps run through Responses. Unsupported jobs pause for cancellation and a fresh request. Before rolling back, drain or cancel Claude jobs and back up the database. Reversing grading migration 0003 drops the new per-request details.
 
 ## Google sign-in and account administration
 
@@ -194,7 +218,7 @@ GRAIDER_MAX_PDF_PAGES=30
 
 Use TXT, pasted text or CSV for typed answers and PDF for scans. Standalone photos and diagrams requiring interpretation are outside the supported workflow. A valid upload can still exceed an AI quota. Check proxy request limits, private storage and available tokens before increasing file sizes.
 
-**What gets sent.** When the teacher selects assignment PDF extraction or maps an original student PDF, OpenAI receives all pages and their images, including identifying information. Saved assignment text can be used instead of PDF extraction. Regrading uses saved answer text. See the [teacher workflow](GRADING.md) for approval and review.
+**What gets sent.** When the teacher selects assignment PDF extraction or maps an original student PDF, the selected provider receives all pages and their images, including identifying information. Saved assignment text can be used instead of PDF extraction. Regrading uses saved answer text. See the [teacher workflow](GRADING.md) for approval and review.
 
 **What counts toward cost.** The worker estimates PDF text plus 4,096 tokens per page image and reserves capacity for prompts, the output schema and up to 8,192 output tokens. This estimate is for admission and can differ from billed usage. A 30-page PDF alone adds 122,880 estimated image tokens. One mapping request plus one scoring request per readable answer is typical. Regrading, regeneration and retries may incur new charges. An uncertain charge requires explicit confirmation to retry.
 

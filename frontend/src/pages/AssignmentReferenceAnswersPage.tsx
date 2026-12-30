@@ -1,3 +1,4 @@
+import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -244,8 +245,7 @@ export function AssignmentReferenceAnswersPage() {
               Prepare the answer key.
             </h2>
             <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-              If AI generation is unavailable, you can still write every answer manually and
-              continue the workflow.
+              <ProviderNotice action="reference" /> You can also write answers manually.
             </p>
             <AIButton
               job={!bulkJob?.replace_existing ? bulkJob : undefined}

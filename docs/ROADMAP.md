@@ -21,10 +21,6 @@ Today **Grade** reads and scores a submission in one action. Add an optional **E
 
 ## OpenAI integrations
 
-### Switch from Chat Completions to Responses
-
-Migrate the shared AI client to OpenAI's recommended interface for new development. Preserve structured results, task models/reasoning, output limits, usage accounting and recovery; verify refusals and incomplete results. Existing API keys work without special approval. The migration enables future tool integrations but does not by itself establish better grading quality or performance.
-
 ### Sign in with ChatGPT
 
 Add registration/sign-in alongside Google and passwords using OpenID Connect and explicit account linking. This authenticates the teacher without authorizing AI usage. Production website access currently requires an approved OpenAI client through its limited partner trial/waitlist.

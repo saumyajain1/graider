@@ -29,7 +29,7 @@ const actions = {
   regenerate: [
     'Replace saved rubric criteria?',
     'Replace rubric',
-    'Graider will send the selected questions and reference answers to OpenAI. When generation succeeds, the new criteria will replace the saved rubric. Existing scores and feedback will stay visible with a stale warning.',
+    'When AI generation succeeds, the new criteria will replace the saved rubric. Existing scores and feedback will stay visible with a stale warning.',
   ],
   rubric: [
     'Change this rubric?',
@@ -56,8 +56,13 @@ export function useSavedWorkConfirmation() {
   useEffect(() => {
     const button = trigger.current
     if (!cancelled.current || confirmation.message || !button || button.disabled) return
-    cancelled.current = false
-    if (document.activeElement === document.body) button.focus()
+    // Let the native dialog finish restoring focus before checking where it landed.
+    const frame = requestAnimationFrame(() => {
+      if (!cancelled.current || button.disabled) return
+      cancelled.current = false
+      if (document.activeElement === document.body) button.focus()
+    })
+    return () => cancelAnimationFrame(frame)
   })
 
   async function protect<T>(send: (version?: string) => Promise<T>, unsaved = false): Promise<T> {

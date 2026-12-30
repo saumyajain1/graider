@@ -1,3 +1,4 @@
+import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -444,8 +445,7 @@ export function AssignmentRubricPage() {
               Set clear grading criteria.
             </h2>
             <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-              AI generation depends on reference answers. If an answer is missing or generation
-              fails, you can still add criteria manually.
+              <ProviderNotice action="rubric" /> You can also add criteria manually.
             </p>
             <AIButton
               job={!bulkJob?.replace_existing ? bulkJob : undefined}

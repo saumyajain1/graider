@@ -20,7 +20,7 @@ The demo runs on a sleeping free service; the first visit can be slow. Use sampl
 
 ## Before grading
 
-Use synthetic work on the demo. **Extract from PDF** sends the entire assignment PDF to OpenAI. First-time answer mapping sends the entire student PDF, including names and notes. Check unclear symbols against the original before awarding marks. Regrading uses saved answers.
+Use synthetic work on the demo. **Extract from PDF** sends the entire assignment PDF to the provider shown for extraction. Graider can use OpenAI, Claude by Anthropic or a mix. First-time answer mapping sends the entire student PDF, including names and notes. Check unclear symbols against the original before awarding marks. Regrading uses saved answers.
 
 Page images can cost more to process than short text. See [upload limits and AI costs](docs/SETUP.md#upload-limits-and-ai-costs), [teacher review](docs/GRADING.md) and [what deletion removes](docs/SETUP.md#assignment-deletion-and-ai-job-retention).
 
@@ -41,7 +41,7 @@ These timings do not measure handwriting accuracy or predict the duration or cos
 | Backend               | Django, Django REST Framework, Gunicorn, WhiteNoise                                          |
 | Identity and API docs | django-allauth, Google OIDC, drf-spectacular                                                 |
 | Persistence           | Neon PostgreSQL and private S3-compatible Object Storage; SQLite/local files for development |
-| AI                    | OpenAI SDK, task-specific model and reasoning configuration                                  |
+| AI                    | LangChain with OpenAI Responses and Claude Messages, configured per task                     |
 | Delivery              | Docker, Docker Hub, GitHub Actions, Render                                                   |
 
 ## Documentation

@@ -384,7 +384,16 @@ class SourcePreviewSerializer(serializers.Serializer):
         return value
 
 
+class AIProviderLabelsSerializer(serializers.Serializer):
+    question_generation = serializers.CharField()
+    reference_answer = serializers.CharField()
+    rubric_generation = serializers.CharField()
+    answer_mapping = serializers.CharField()
+    submission_grading = serializers.CharField()
+
+
 class UploadLimitsSerializer(serializers.Serializer):
+    ai_providers = AIProviderLabelsSerializer()
     assignment_bytes = serializers.IntegerField()
     submission_bytes = serializers.IntegerField()
 

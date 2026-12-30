@@ -19,7 +19,7 @@ flowchart LR
     end
     DB[("Neon PostgreSQL")]
     Files[("Private Neon uploads bucket")]
-    AI["OpenAI API"]
+    AI["OpenAI Responses or Claude Messages"]
     Google["Google identity"]
     Email["Brevo email API"]
     Browser -->|HTTPS through Render ingress| Web
@@ -80,7 +80,7 @@ Assignment and grading API handlers coordinate job conflicts and destructive cha
 
 ### Document processing
 
-The assignment editor keeps the source separate from the editable question set. Explicit PDF extraction sends the full file to OpenAI in one request for scored questions and shared context. The teacher approves uncertain items individually. The API checks this again before grading. Uncertain student work proceeds to scoring with its extraction reason stored separately. A single mapping request handles the student PDF or text. Each scored question then gets its own grading input with mapped text, shared context, reference and rubric. Regrades reuse saved mappings. No original PDF is included in a scoring request.
+The assignment editor keeps the source separate from the editable question set. Explicit PDF extraction sends the full file to the selected provider in one request for scored questions and shared context. The teacher approves uncertain items individually. The API checks this again before grading. Uncertain student work proceeds to scoring with its extraction reason stored separately. A single mapping request handles the student PDF or text. Each scored question then gets its own grading input with mapped text, shared context, reference and rubric. Regrades reuse saved mappings. No original PDF is included in a scoring request.
 
 ## Frontend state and API contracts
 

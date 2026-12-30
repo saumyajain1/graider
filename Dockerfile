@@ -16,7 +16,7 @@ COPY backend/requirements.txt backend/requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
 COPY backend/ ./
 COPY --from=frontend /build/frontend/dist /app/frontend/dist
-# Static collection needs no database, storage credentials, or OpenAI key.
+# Static collection needs no database, storage credentials, or AI provider key.
 RUN DJANGO_DEBUG=true DJANGO_SECRET_KEY=build-only-static-collection \
   python manage.py collectstatic --noinput \
   && mkdir -p /app/data /app/backend/media \

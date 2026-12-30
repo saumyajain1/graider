@@ -138,7 +138,7 @@ class MarksWorkflowTests(JobExecutionMixin, APITestCase):
             with self.subTest(marks=marks), self.assertRaises(ValidationError):
                 GeneratedQuestionSetSchema(parts=[{"text": "Question", "max_marks": marks}])
 
-    @patch("ai.providers.OpenAI")
+    @patch("ai.providers.build_adapter")
     def test_grading_rejects_missing_or_zero_marks_before_provider_call(self, mapping):
         for marks in (None, Decimal("0")):
             self.question.max_marks = marks

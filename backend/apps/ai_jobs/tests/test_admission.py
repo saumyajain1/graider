@@ -111,7 +111,7 @@ class JobFixtures:
 
 class AdmissionTests(JobFixtures, TestCase):
     def test_admission_captures_complete_recipe_without_provider_or_usage(self):
-        with patch("ai.providers.OpenAI") as provider:
+        with patch("ai.providers.build_adapter") as provider:
             job = self.enqueue()
             provider.assert_not_called()
         self.assertFalse(LLMUsage.objects.exists())

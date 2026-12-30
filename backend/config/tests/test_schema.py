@@ -21,7 +21,7 @@ class GeneratedSchemaTests(SimpleTestCase):
         self.schema = SchemaGenerator().get_schema(request=None, public=True)
 
     def test_every_api_handler_is_documented_without_database_or_ai(self):
-        with patch("ai.providers.OpenAI") as ai:
+        with patch("ai.providers.build_adapter") as ai:
             call_command("spectacular", validate=True, fail_on_warn=True, stdout=StringIO())
             ai.assert_not_called()
         for path, path_regex, method, callback in EndpointEnumerator().get_api_endpoints():

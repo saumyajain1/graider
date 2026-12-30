@@ -1,3 +1,4 @@
+import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { MathField, MathText } from '../components/MathText'
@@ -148,6 +149,11 @@ function MappedAnswerEditor({
           </button>
         )}
       </div>
+      {canRegrade && (
+        <p className="mt-1 text-sm text-slate-600">
+          <ProviderNotice action="regrade" />
+        </p>
+      )}
       {save.isSuccess && !dirty && !grade.isSuccess && (
         <p role="status">Answer saved. Marks change only after a regrade or manual edit.</p>
       )}

@@ -45,28 +45,10 @@ services:
         value: '120'
       - key: GRAIDER_AI_METRICS
         value: 'false'
+      # AI defaults come from the image. For a Claude-only Blueprint replace
+      # OPENAI_API_KEY with ANTHROPIC_API_KEY and set GRAIDER_AI_PROFILE to claude_primary.
       - key: OPENAI_API_KEY
         sync: false
-      - key: OPENAI_QUESTION_MODEL
-        value: gpt-6-luna
-      - key: OPENAI_ARTIFACT_MODEL
-        value: gpt-6-luna
-      - key: OPENAI_MAPPING_MODEL
-        value: gpt-6-luna
-      - key: OPENAI_GRADING_MODEL
-        value: gpt-6-luna
-      - key: OPENAI_QUESTION_REASONING_EFFORT
-        value: medium
-      - key: OPENAI_REFERENCE_REASONING_EFFORT
-        value: medium
-      - key: OPENAI_RUBRIC_REASONING_EFFORT
-        value: medium
-      - key: OPENAI_MAPPING_REASONING_EFFORT
-        value: low
-      - key: OPENAI_GRADING_REASONING_EFFORT
-        value: medium
-      - key: OPENAI_TIMEOUT_SECONDS
-        value: '60'
       - key: GUNICORN_WORKERS
         value: '1'
       - key: GUNICORN_THREADS

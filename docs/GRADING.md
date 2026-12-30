@@ -18,7 +18,7 @@ flowchart LR
 
 ### Prepare the marking guide
 
-1. Paste assignment text, upload TXT or PDF, or add questions by hand. Saved text takes priority. **Extract from PDF** sends the entire private document to OpenAI, including page images and handwritten notes. Replacing a file or editing the source does not regenerate questions automatically.
+1. Paste assignment text, upload TXT or PDF, or add questions by hand. Saved text takes priority. **Extract from PDF** sends the entire private document to the displayed provider (OpenAI or Claude by Anthropic), including page images and handwritten notes. Replacing a file or editing the source does not regenerate questions automatically.
 2. Compare the extraction with the downloaded original. Check the extracted order, shared context, labels and marks. Context is unscored. Check the reason beside each uncertain item against the original. Save corrections, supply missing positive marks and **approve each flagged item** even if it looks right. Pending approval blocks later steps, including grading and student review. If the version changed, reload and check it again. When a flagged item has all required marks, **Approve** confirms your changes in one action. Use the approval button for an unchanged draft.
 3. Write or generate reference answers and criteria. By default, reference generation fills gaps. Confirm before replacing saved answers. For AI grading, each scored question needs a reference and a rubric with positive allocations adding up to its maximum.
 

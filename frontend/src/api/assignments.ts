@@ -1,6 +1,11 @@
+import type { AIProviders } from '../lib/providerNotice'
 import { apiRequest } from './client'
 export function getUploadLimits() {
-  return apiRequest<{ assignment_bytes: number; submission_bytes: number }>('/api/upload-limits')
+  return apiRequest<{
+    assignment_bytes: number
+    submission_bytes: number
+    ai_providers: AIProviders
+  }>('/api/upload-limits')
 }
 export type AssignmentSummary = Pick<
   Assignment,

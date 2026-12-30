@@ -40,7 +40,7 @@ def extract_text_from_uploaded_file(uploaded_file, *, byte_limit, max_chars, ass
                 )
             return (
                 "",
-                "The original PDF will be sent to OpenAI once for answer extraction when you grade this submission.",
+                "First grading sends the entire PDF to the AI provider shown on the submissions page.",
             )
         except UploadTooLarge:
             raise

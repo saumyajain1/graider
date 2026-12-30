@@ -2,16 +2,18 @@ import base64
 import json
 import logging
 from io import BytesIO
+from time import monotonic
 
 from common.uploads import inspect_pdf
 from django.conf import settings
 from django.core.files.storage import default_storage
-from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError, RateLimitError
+from pydantic import ValidationError
 
-from config.ai_config import OPERATION_OUTPUT_CAPS, get_reasoning_effort, provider_key
 from config.ai_metrics import provider_timing
 
+from .adapters import ProviderRequest, ProviderResult, build_adapter, native_schema
 from .exceptions import (
+    LLMConfigurationError,
     LLMGenerationError,
     LLMSpendLimitError,
     LLMTransientError,
@@ -20,25 +22,9 @@ from .exceptions import (
 
 logger = logging.getLogger(__name__)
 
-SPEND_LIMIT_CODES = {
-    "project_spend_limit_exceeded",
-    "organization_spend_limit_exceeded",
-    "organization_usage_limit_exceeded",
-    "credit_balance_exhausted",
-}
-
-
-def _provider_error_code(exc):
-    code = getattr(exc, "code", None)
-    body = getattr(exc, "body", None)
-    if not code and isinstance(body, dict):
-        nested = body.get("error")
-        code = body.get("code") or (nested.get("code") if isinstance(nested, dict) else None)
-    return code
-
 
 def _estimate_tokens(system_prompt, user_prompt, response_format, max_output_tokens):
-    schema = json.dumps(response_format.model_json_schema(), ensure_ascii=False)
+    schema = json.dumps(native_schema(response_format), ensure_ascii=False)
     # Each UTF-8 byte is charged as one estimated input token, plus framing headroom.
     return (
         sum(len(text.encode("utf-8")) for text in (system_prompt, user_prompt, schema))
@@ -51,20 +37,25 @@ def _estimate_tokens(system_prompt, user_prompt, response_format, max_output_tok
 PDF_PAGE_IMAGE_TOKENS = 4096
 
 
-def pdf_content(key, operation, prompt):
+def pdf_content(key, operation):
     limits = {
         "question_generation": (
+            settings.GRAIDER_ASSIGNMENT_PDF_ENABLED,
             settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
             settings.GRAIDER_MAX_ASSIGNMENT_CHARS,
         ),
         "answer_mapping": (
+            settings.GRAIDER_SUBMISSION_PDF_ENABLED,
             settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
             settings.GRAIDER_MAX_RESPONSE_CHARS,
         ),
     }
     if operation not in limits:
         raise PDFInputError()
-    byte_limit, text_limit = limits[operation]
+    enabled, byte_limit, text_limit = limits[operation]
+    if not enabled:
+        raise PDFInputError()
+    byte_limit = min(byte_limit, 49_000_000)
     try:
         with default_storage.open(key, "rb") as stream:
             data = stream.read(byte_limit + 1)
@@ -79,125 +70,123 @@ def pdf_content(key, operation, prompt):
         raise PDFInputError() from None
 
     encoded = base64.b64encode(data).decode("ascii")
-    content = [
-        {"type": "text", "text": prompt},
-        {
-            "type": "file",
-            "file": {
-                "filename": "document.pdf",
-                "file_data": f"data:application/pdf;base64,{encoded}",
-            },
-        },
-    ]
-    return content, text_tokens + pages * PDF_PAGE_IMAGE_TOKENS
+    return encoded, text_tokens + pages * PDF_PAGE_IMAGE_TOKENS
 
 
-class OpenAIChatService:
-    def __init__(self, client=None, *, timeout_seconds=60.0):
-        if client is not None:
-            self.client = client
-            return
+def _validate(result, response_format):
+    if result.outcome != "returned":
+        return None, result.outcome
+    if not result.text.strip():
+        return None, "empty"
+    try:
+        data = json.loads(result.text)
+    except (ValueError, RecursionError):
+        return None, "malformed"
+    try:
+        return response_format.model_validate(data, strict=True, extra="forbid"), "succeeded"
+    except ValidationError:
+        return None, "invalid"
 
-        self.client = OpenAI(api_key=provider_key(), timeout=timeout_seconds, max_retries=0)
+
+def _tokens(usage, details):
+    # LangChain includes Claude cache reads and writes in input_tokens and
+    # OpenAI reasoning in output_tokens. Detail counts are subsets, never added.
+    if not usage:
+        return {}
+    tokens = {k: usage.get(k) for k in ("input_tokens", "output_tokens", "total_tokens")}
+    if not all(type(v) is int and v >= 0 for v in tokens.values()):
+        return {}
+    if (
+        not tokens["total_tokens"]
+        or tokens["input_tokens"] + tokens["output_tokens"] != tokens["total_tokens"]
+    ):
+        return {}
+    for key, fields in (
+        ("input_token_details", ("cache_read", "cache_creation")),
+        ("output_token_details", ("reasoning",)),
+    ):
+        for field in fields:
+            value = (usage.get(key) or {}).get(field)
+            if type(value) is int and value >= 0:
+                details[field] = value
+    if ephemeral := sum(
+        (usage.get("input_token_details") or {}).get(key, 0) or 0
+        for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+    ):
+        details["cache_creation"] = ephemeral
+    return tokens
+
+
+class ProviderService:
+    def __init__(self, client=None):
+        self.client = client
 
     def parse(
         self,
         *,
         user,
         operation,
-        model,
+        config,
         response_format,
         system_prompt,
         user_prompt,
-        reasoning_effort=None,
-        max_output_tokens=None,
         accounting,
         pdf_key=None,
     ):
-        if operation not in OPERATION_OUTPUT_CAPS:
-            raise ValueError(f"Unknown AI operation: {operation}")
-        reasoning_effort = (
-            reasoning_effort if reasoning_effort is not None else get_reasoning_effort(operation)
-        )
-        if max_output_tokens is None:
-            max_output_tokens = min(
-                settings.GRAIDER_MAX_OUTPUT_TOKENS, OPERATION_OUTPUT_CAPS[operation]
-            )
-        content = user_prompt
-        pdf_tokens = 0
-        if pdf_key:
-            content, pdf_tokens = pdf_content(pdf_key, operation, user_prompt)
-        reserve = accounting.reserve
-        finish = accounting.finish
-        usage_row = reserve(
+        pdf, pdf_tokens = pdf_content(pdf_key, operation) if pdf_key else (None, 0)
+        request = ProviderRequest(config, response_format, system_prompt, user_prompt, pdf)
+        try:
+            send = self.client or build_adapter(config)
+        except Exception:
+            raise LLMConfigurationError("AI provider is unavailable.") from None
+
+        row = accounting.reserve(
             user=user,
             operation=operation,
-            model=model,
+            model=config.model,
             estimated_tokens=_estimate_tokens(
-                system_prompt, user_prompt, response_format, max_output_tokens
+                system_prompt, user_prompt, response_format, config.max_output_tokens
             )
             + pdf_tokens,
+            details={
+                "provider": config.provider,
+                "prompt_version": config.prompt_version,
+                "schema": config.response_schema,
+                "transport": "responses" if config.provider == "openai" else "messages",
+            },
         )
+        start = monotonic()
         try:
-            with provider_timing(usage_row.pk, operation, model):
-                completion = self.client.chat.completions.parse(
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": content},
-                    ],
-                    response_format=response_format,
-                    reasoning_effort=reasoning_effort,
-                    max_completion_tokens=max_output_tokens,
-                )
-        except OpenAIError as exc:
-            uncertain = isinstance(exc, (APIConnectionError, InternalServerError))
-            finish(
-                usage_row,
-                status="uncertain" if uncertain else "failed",
-                request_id=getattr(exc, "request_id", None),
-            )
-            if _provider_error_code(exc) in SPEND_LIMIT_CODES:
-                raise LLMSpendLimitError("OpenAI spending or usage limit reached.") from exc
-            if isinstance(exc, RateLimitError):
-                raise LLMTransientError("Provider rate limit reached.") from exc
-            raise LLMGenerationError(
-                "Provider rejected the PDF request." if pdf_key else str(exc)
-            ) from None
-        except Exception as exc:
-            finish(usage_row, status="uncertain")
-            logger.warning("Unexpected background AI request failure (%s).", type(exc).__name__)
-            raise LLMGenerationError("Unexpected AI request failure.") from exc
-
-        provider_usage = getattr(completion, "usage", None)
-        input_tokens = getattr(provider_usage, "prompt_tokens", None)
-        output_tokens = getattr(provider_usage, "completion_tokens", None)
-        total_tokens = getattr(provider_usage, "total_tokens", None)
-        metered = all(
-            isinstance(value, int) for value in (input_tokens, output_tokens, total_tokens)
+            with provider_timing(row.pk, operation, config.model):
+                result = send(request)
+        except Exception:
+            # Exception text, chained causes and request bodies can contain private work.
+            logger.warning("Unexpected background AI request failure.")
+            result = ProviderResult(outcome="uncertain")
+        details = {"duration_ms": round((monotonic() - start) * 1000)}
+        parsed, outcome = _validate(result, response_format)
+        details["outcome"] = outcome
+        tokens = _tokens(result.usage, details)
+        if outcome == "uncertain":
+            status = "uncertain"
+        elif outcome in ("busy", "quota", "rejected"):
+            status = "failed"
+        elif not tokens:
+            status = "unmetered"
+        else:
+            status = "succeeded" if parsed else "failed"
+        accounting.finish(
+            row,
+            output=parsed.model_dump(mode="json") if parsed else {},
+            status=status,
+            request_id=result.request_id,
+            details=details,
+            **tokens,
         )
-        try:
-            message = completion.choices[0].message
-            refusal = getattr(message, "refusal", None)
-            parsed = getattr(message, "parsed", None)
-        except (AttributeError, IndexError, TypeError):
-            refusal = None
-            parsed = None
-
-        finish(
-            usage_row,
-            output=parsed.model_dump(mode="json") if parsed is not None and not refusal else {},
-            status=("succeeded" if parsed is not None and not refusal else "failed")
-            if metered
-            else "unmetered",
-            input_tokens=input_tokens if metered else 0,
-            output_tokens=output_tokens if metered else 0,
-            total_tokens=total_tokens if metered else 0,
-            request_id=getattr(completion, "_request_id", None),
-        )
-        if refusal:
-            raise LLMGenerationError("Model declined the request.")
+        if outcome == "quota":
+            raise LLMSpendLimitError("Provider spending limit reached.")
+        if outcome == "busy":
+            raise LLMTransientError("Provider rate limit reached.")
         if parsed is None:
-            raise LLMGenerationError("Model returned no parsed output.")
-
+            raise LLMGenerationError("AI request did not return a usable response.")
         return parsed

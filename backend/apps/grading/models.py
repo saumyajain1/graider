@@ -240,6 +240,8 @@ class LLMUsage(models.Model):
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
     total_tokens = models.PositiveIntegerField(default=0)
+    # Nullable for older workers and historical Chat Completions requests.
+    details = models.JSONField(null=True, blank=True)
     reserved_tokens = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     provider_request_id = models.CharField(max_length=100, blank=True)

@@ -2,7 +2,7 @@
 
 from datetime import UTC, timedelta
 
-from ai.providers import OpenAIChatService
+from ai.providers import ProviderService
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models.functions import Coalesce
@@ -35,7 +35,7 @@ def _charged_tokens(queryset):
     return queryset.aggregate(total=Coalesce(models.Sum(charge), 0))["total"]
 
 
-def reserve_usage(*, user, operation, model, estimated_tokens):
+def reserve_usage(*, user, operation, model, estimated_tokens, details=None):
     now = timezone.now().astimezone(UTC)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = day_start.replace(day=1)
@@ -73,13 +73,18 @@ def reserve_usage(*, user, operation, model, estimated_tokens):
             operation=operation,
             model=model,
             reserved_tokens=estimated_tokens,
+            details=details,
         )
 
 
-def finish_usage(usage, *, status, input_tokens=0, output_tokens=0, total_tokens=0, request_id=""):
+def finish_usage(
+    usage, *, status, input_tokens=0, output_tokens=0, total_tokens=0, request_id="", details=None
+):
     with transaction.atomic():
         LLMQuotaLock.objects.select_for_update().get(pk=1)
         row = LLMUsage.objects.select_for_update().get(pk=usage.pk)
+        if details:
+            row.details = {**(row.details or {}), **details}
         row.status = status
         row.input_tokens = input_tokens
         row.output_tokens = output_tokens
@@ -90,6 +95,7 @@ def finish_usage(usage, *, status, input_tokens=0, output_tokens=0, total_tokens
         row.save(
             update_fields=(
                 "status",
+                "details",
                 "input_tokens",
                 "output_tokens",
                 "total_tokens",
@@ -205,16 +211,9 @@ class RecipeService:
         )
         if cached and cached.output:
             return response_format.model_validate(cached.output)
-        kwargs.update(
+        return ProviderService(client=self.client).parse(
+            **kwargs,
             user=self.step.job.owner,
-            model=config.model,
-            reasoning_effort=config.reasoning_effort,
-            max_output_tokens=config.max_output_tokens,
+            config=config,
             accounting=AttemptAccounting(self.step, self.token),
         )
-        provider = OpenAIChatService(client=self.client, timeout_seconds=config.timeout_seconds)
-        try:
-            return provider.parse(**kwargs)
-        finally:
-            if self.client is None:
-                provider.client.close()

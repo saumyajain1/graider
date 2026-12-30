@@ -92,6 +92,11 @@ export function AIJobsPanel() {
         aria-label={`Progress: ${job.student_name || operationLabels[job.operation]}`}
       />
       {job.error_message && <p className="break-words text-rose-700">{job.error_message}</p>}
+      {retryableJobStates.includes(job.state) && job.provider_labels?.length ? (
+        <p className="text-xs text-slate-600">
+          Retry keeps the original settings. {job.provider_labels.join(' / ')}
+        </p>
+      ) : null}
       <div className="flex gap-2">
         {activeJobStates.includes(job.state) && !job.cancel_requested && (
           <button

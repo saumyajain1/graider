@@ -150,7 +150,8 @@ class PrivateUploadTests(APITestCase):
     def test_independent_upload_limits_on_all_entry_points(self):
         assignment = self.make_assignment()
         limits = self.client.get(reverse("upload-limits"))
-        self.assertEqual(limits.data, {"assignment_bytes": 8, "submission_bytes": 12})
+        self.assertEqual(limits.data["assignment_bytes"], 8)
+        self.assertEqual(limits.data["submission_bytes"], 12)
         for method, route, extra, field, limit, success in [
             ("post", "assignment-list", {"title": "Quiz"}, "source_file", 8, 201),
             ("post", "assignment-source-preview", {}, "source_file", 8, 200),

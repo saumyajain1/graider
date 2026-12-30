@@ -1,3 +1,4 @@
+import { providerNotice } from '../lib/providerNotice'
 import { keys } from '../api/queries'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -44,6 +45,9 @@ export function DocumentUpload({
       <span className="mt-1 block text-sm text-slate-600">
         TXT or PDF ·{' '}
         {limit ? `Maximum ${size}` : isError ? 'Size limit unavailable' : 'Loading limit…'}
+      </span>
+      <span className="mt-1 block text-sm text-slate-600">
+        {providerNotice(kind, data?.ai_providers)}
       </span>
       {error && (
         <span role="alert" className="block text-sm text-rose-700">

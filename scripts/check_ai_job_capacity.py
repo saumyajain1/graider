@@ -53,6 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--postgres-container", required=True)
     parser.add_argument("--image", default="graider:step4-review")
+    parser.add_argument("--provider", choices=("openai", "claude"), default="openai")
     parser.add_argument("--delay", type=float, default=8)
     parser.add_argument("--concurrency", type=int, default=3)
     parser.add_argument("--student-concurrency", type=int)
@@ -140,7 +141,10 @@ def main():
         "AWS_ENDPOINT_URL_S3": "https://storage.example.invalid",
         "AWS_ACCESS_KEY_ID": "capacity-test-only",
         "AWS_SECRET_ACCESS_KEY": "capacity-test-only",
-        "OPENAI_API_KEY": "fake-capacity-test-key",
+        "OPENAI_API_KEY": "fake-capacity-test-key" if args.provider == "openai" else "",
+        "ANTHROPIC_API_KEY": "fake-capacity-test-key" if args.provider == "claude" else "",
+        "GRAIDER_AI_PROFILE": args.provider + "_primary",
+        "PYTHON_DOTENV_DISABLED": "1",
         "GOOGLE_CLIENT_ID": "",
         "GOOGLE_CLIENT_SECRET": "",
         "BREVO_API_KEY": "",
@@ -168,16 +172,11 @@ def main():
         "GUNICORN_THREADS": str(args.web_threads),
         "GUNICORN_TIMEOUT_SECONDS": "120",
         "GUNICORN_GRACEFUL_TIMEOUT_SECONDS": "120",
-        **{
-            name: "gpt-6-luna"
-            for name in (
-                "OPENAI_QUESTION_MODEL",
-                "OPENAI_ARTIFACT_MODEL",
-                "OPENAI_MAPPING_MODEL",
-                "OPENAI_GRADING_MODEL",
-            )
-        },
     }
+    # Host-side admission must use exactly the same settings as the container.
+    for name in list(os.environ):
+        if name.startswith(("GRAIDER_AI_", "OPENAI_", "ANTHROPIC_")):
+            del os.environ[name]
     os.environ.update(shared, DATABASE_URL=test_url, DJANGO_SETTINGS_MODULE="config.settings")
     sys.path.insert(0, str(ROOT / "backend"))
     created = network_created = attached = container_started = False
@@ -196,6 +195,7 @@ def main():
             "provider_delay_seconds": args.delay,
             "slow_student_delay_seconds": args.delay + 2,
             "simulated_provider": True,
+            "provider": args.provider,
             "external_database": "disposable local PostgreSQL",
             "runtime_image_id": docker("image", "inspect", args.image, "--format", "{{.Id}}"),
             "source_revision": subprocess.check_output(
@@ -437,6 +437,7 @@ def main():
                     time.sleep(1)
                 else:
                     raise AssertionError("Scoring worker did not reach the release barrier.")
+                report["worker_prepared_seconds"] = round(time.monotonic() - started, 2)
                 if args.warm_start:
                     docker("update", "--cpus", "0.1", container)
                 constrained = json.loads(docker("inspect", container))[0]["HostConfig"]
@@ -617,6 +618,11 @@ def main():
                 )
                 if args.scoring_only:
                     report["scoring_seconds"] = report["grading_seconds"]
+            from config.ai_config import PROFILES
+
+            provider, model = PROFILES[shared["GRAIDER_AI_PROFILE"]]
+            assert LLMUsage.objects.filter(model=model, details__provider=provider).count() == 110
+            report["model"] = model
             assert first_completion is not None, (
                 "A student must become available before the entire batch completes."
             )

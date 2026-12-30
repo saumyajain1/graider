@@ -367,10 +367,28 @@ GRAIDER_AI_METRICS = _boolean_env("GRAIDER_AI_METRICS", False)
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"ai_metrics_console": {"class": "logging.StreamHandler"}},
+    "handlers": {
+        "discard": {"class": "logging.NullHandler"},
+        "ai_metrics_console": {"class": "logging.StreamHandler"},
+    },
     "loggers": {
         # The SDK can include full prompts and inline documents in debug request logs.
-        "openai": {"level": "WARNING"},
+        **{
+            name: {"handlers": ["discard"], "level": "CRITICAL", "propagate": False}
+            for name in (
+                "openai",
+                "anthropic",
+                "langchain",
+                "langchain_core",
+                "langchain_openai",
+                "langchain_anthropic",
+                "langsmith",
+                "httpx",
+                "httpx2",
+                "httpcore",
+                "httpcore2",
+            )
+        },
         "graider.ai_metrics": {
             "handlers": ["ai_metrics_console"],
             "level": "INFO",

@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import socket
 import sys
@@ -6,13 +7,13 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-import httpx
+from ai.adapters import ProviderResult
 from ai.output_schemas import (
     GeneratedQuestionGradeSchema,
     GeneratedQuestionSetSchema,
@@ -27,7 +28,6 @@ from django.core.files.storage import default_storage
 from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
-from openai import APIConnectionError, RateLimitError
 from PIL import Image, ImageDraw
 from rest_framework.test import APIClient
 
@@ -54,16 +54,16 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.context.parent_key = "shared"
         self.context.save()
         self.calls, self.callback = [], None
-        self.provider_client = SimpleNamespace(
-            chat=SimpleNamespace(completions=SimpleNamespace(parse=self.provider))
-        )
+        self.provider_client = self.provider
 
-    def provider(self, **kwargs):
+    def provider(self, request):
         self.assertFalse(connection.in_atomic_block)
-        self.calls.append(kwargs)
+        self.calls.append(request)
         if self.callback:
-            self.callback(kwargs)
-        schema = kwargs["response_format"]
+            failure = self.callback(request)
+            if isinstance(failure, ProviderResult):
+                return failure
+        schema = request.response_format
         if schema == SubmissionAnswerMappingSchema:
             output = {
                 "answers": [
@@ -121,14 +121,10 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             )
         else:
             raise AssertionError(schema)
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(parsed=schema.model_validate(output), refusal=None)
-                )
-            ],
-            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=30, total_tokens=130),
-            _request_id="private-test-request",
+        return ProviderResult(
+            json.dumps(output),
+            usage=dict(input_tokens=100, output_tokens=30, total_tokens=130),
+            request_id="private-test-request",
         )
 
     def run_step(self, claim=None):
@@ -152,7 +148,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         result = GradingResult.objects.get()
         self.assertEqual(result.score, 3)
         self.assertEqual(len(result.criterion_results), 2)
-        prompt = self.calls[-1]["messages"][-1]["content"]
+        prompt = self.calls[-1].user_prompt
         for text in ("Reference answer:", "Method", "Answer", "Use x=2.", "2+2=4"):
             self.assertIn(text, prompt)
         self.assertIn("Grading instructions:", prompt)
@@ -179,7 +175,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.drain()
         self.assertEqual(len(self.calls), 4)
         for request in self.calls:
-            prompt = request["messages"][-1]["content"]
+            prompt = request.user_prompt
             self.assertIn(self.context.text, prompt)
             self.assertIn(self.question.text, prompt)
             self.assertNotIn("Check the constant.", prompt)
@@ -200,12 +196,11 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             self.run_step()
             step_id, token = claim_next()
             step = AIJobStep.objects.select_related("job").get(pk=step_id)
-            with patch("ai.providers.OpenAI", return_value=self.provider_client) as sdk:
-                self.provider_client.close = lambda: None
+            with patch("ai.providers.build_adapter", return_value=self.provider_client) as build:
                 execute_recipe(step, RecipeService(step, token))
-                self.assertEqual(sdk.call_args.kwargs["timeout"], 21)
-            self.assertEqual(self.calls[-1]["model"], "gpt-5.4-mini")
-            self.assertEqual(self.calls[-1]["max_completion_tokens"], 1700)
+                self.assertEqual(build.call_args.args[0].timeout_seconds, 21)
+            self.assertEqual(self.calls[-1].config.model, "gpt-5.4-mini")
+            self.assertEqual(self.calls[-1].config.max_output_tokens, 1700)
             AIJobStep.objects.filter(pk=step_id).update(
                 lease_expires_at=timezone.now() - timedelta(seconds=1)
             )
@@ -244,7 +239,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             self.drain()
         self.assert_content_cleared(job)
         self.assertEqual(job.state, "succeeded")
-        self.assertEqual([c["model"] for c in self.calls], ["gpt-5.4-mini"] * 2)
+        self.assertEqual([c.config.model for c in self.calls], ["gpt-5.4-mini"] * 2)
         provenance = GradingResult.objects.get().ai_provenance["submission_grading"]
         self.assertEqual(provenance["prompt_version"], 3)
         self.assertEqual(provenance["model"], "gpt-5.4-mini")
@@ -271,8 +266,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             {"OPENAI_GRADING_MODEL": "gpt-6-luna", "OPENAI_GRADING_REASONING_EFFORT": "high"},
         ):
             self.drain()
-        self.assertEqual(self.calls[-1]["model"], "gpt-5.4-mini")
-        self.assertEqual(self.calls[-1]["reasoning_effort"], "low")
+        self.assertEqual(self.calls[-1].config.model, "gpt-5.4-mini")
+        self.assertEqual(self.calls[-1].config.reasoning_effort, "low")
 
     def assert_content_cleared(self, job):
         job.refresh_from_db()
@@ -347,9 +342,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         with patch("apps.ai_jobs.usage.reserve_usage", wraps=reserve_usage) as reserve:
             execute_recipe(step, RecipeService(step, token, client=self.provider_client))
         self.assertGreater(reserve.call_args.kwargs["estimated_tokens"], 8192 + 2 * 4096)
-        parts = self.calls[0]["messages"][-1]["content"]
-        self.assertEqual(parts[1]["file"]["file_data"], "data:application/pdf;base64," + encoded)
-        self.assertEqual(parts[1]["file"]["filename"], "document.pdf")
+        self.assertEqual(self.calls[0].pdf, encoded)
         self.assertNotIn(key, str(self.calls))
         self.assertNotIn(Path(key).name, str(self.calls))
         AIJobStep.objects.filter(pk=step_id).update(
@@ -381,28 +374,28 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.submission.raw_response_text = ""
         self.submission.response_file.save("scan.pdf", ContentFile(file.getvalue()))
 
-        def provider(**kwargs):
-            if kwargs["response_format"] == GeneratedQuestionGradeSchema:
-                self.question = (
-                    other if "Answer for two" in kwargs["messages"][-1]["content"] else first
-                )
-            result = self.provider(**kwargs)
-            if kwargs["response_format"] == SubmissionAnswerMappingSchema:
-                for item in result.choices[0].message.parsed.answers:
+        def provider(request):
+            if request.response_format == GeneratedQuestionGradeSchema:
+                self.question = other if "Answer for two" in request.user_prompt else first
+            result = self.provider(request)
+            if request.response_format == SubmissionAnswerMappingSchema:
+                parsed = request.response_format.model_validate_json(result.text)
+                for item in parsed.answers:
                     item.extracted_answer_text = (
                         "2+2=\n5" if item.part_key == "Q1" else "Answer for two"
                     )
+                return replace(result, text=parsed.model_dump_json())
             return result
 
         first = self.question
-        self.provider_client.chat.completions.parse = provider
+        self.provider_client = provider
         job = self.enqueue()
         self.drain()
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded", job.error_message)
         self.assert_content_cleared(job)
         self.assertEqual(len(self.calls), 3)
-        self.assertIn("2+2=\n5", self.calls[1]["messages"][-1]["content"])
+        self.assertIn("2+2=\n5", self.calls[1].user_prompt)
         self.assertFalse(job.steps.exclude(checkpoint={}).exists())
         self.assertFalse(
             AIJobAttempt.objects.filter(step__job=job, step__key="map").exclude(output={}).exists()
@@ -422,8 +415,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         )
         self.drain()
         self.assertEqual(len(self.calls), 4)
-        self.assertIn("Corrected line\n42", self.calls[-1]["messages"][-1]["content"])
-        self.assertNotIn("2+2=\n5", self.calls[-1]["messages"][-1]["content"])
+        self.assertIn("Corrected line\n42", self.calls[-1].user_prompt)
+        self.assertNotIn("2+2=\n5", self.calls[-1].user_prompt)
         untouched.refresh_from_db()
         self.assertEqual(before, untouched.updated_at)
         full = self.enqueue(options={"regrade": True})
@@ -434,10 +427,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assert_content_cleared(full)
         self.assertEqual(full.state, "succeeded", full.error_message)
         self.assertEqual(len(self.calls), 6)
-        self.assertIn("Corrected line\n42", self.calls[-2]["messages"][-1]["content"])
-        self.assertTrue(
-            all(isinstance(call["messages"][-1]["content"], str) for call in self.calls[1:])
-        )
+        self.assertIn("Corrected line\n42", self.calls[-2].user_prompt)
+        self.assertTrue(all(call.pdf is None for call in self.calls[1:]))
 
     @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)
     def test_submission_pdf_only_goes_to_mapping_and_replacement_blocks_publication(self):
@@ -446,13 +437,13 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.submission.response_file.save("work.pdf", ContentFile(content))
         job = self.enqueue()
         self.run_step()
-        file = self.calls[0]["messages"][-1]["content"][1]["file"]
-        self.assertEqual(base64.b64decode(file["file_data"].split(",")[1]), content)
+        file = self.calls[0].pdf
+        self.assertEqual(base64.b64decode(file), content)
         self.callback = lambda _: self.submission.response_file.save(
             "work.pdf", ContentFile(pdf_with_pages(2))
         )
         self.drain()
-        self.assertIsInstance(self.calls[1]["messages"][-1]["content"], str)
+        self.assertIsNone(self.calls[1].pdf)
         job.refresh_from_db()
         self.assertEqual(job.state, JobState.SUPERSEDED)
         self.assertFalse(GradingResult.objects.exists())
@@ -503,7 +494,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         encoded = base64.b64encode(content).decode()
 
         def reject(request):
-            raise RuntimeError(str(request["messages"]) + "secret-signed-url")
+            raise RuntimeError(request.pdf + "secret-signed-url")
 
         self.callback = reject
         with self.assertLogs("ai.providers", "WARNING") as logs:
@@ -567,7 +558,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         job = self.enqueue()
 
         def disconnect(kwargs):
-            raise APIConnectionError(request=httpx.Request("POST", "https://provider.invalid"))
+            return ProviderResult(outcome="uncertain")
 
         self.callback = disconnect
         self.run_step()
@@ -616,12 +607,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         job = self.enqueue()
 
         def rate_limit(kwargs):
-            response = httpx.Response(
-                429, request=httpx.Request("POST", "https://provider.invalid")
-            )
-            raise RateLimitError(
-                "Rate limited", response=response, body={"error": {"code": "rate_limit_exceeded"}}
-            )
+            return ProviderResult(outcome="busy")
 
         self.callback = rate_limit
         self.run_step()
@@ -755,7 +741,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         parent = self.enqueue("grade_batch")
 
         def disconnect(kwargs):
-            raise APIConnectionError(request=httpx.Request("POST", "https://provider.invalid"))
+            return ProviderResult(outcome="uncertain")
 
         self.callback = disconnect
         self.run_step()
@@ -917,7 +903,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
 
         def delayed(kwargs):
             nonlocal inflight, peak, entered
-            slow = "slowly" in kwargs["messages"][-1]["content"]
+            slow = "slowly" in kwargs.user_prompt
             with mutex:
                 inflight += 1
                 peak = max(peak, inflight)

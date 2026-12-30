@@ -49,7 +49,12 @@ def main():
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
 
+    for name in list(os.environ):
+        if name.startswith(("GRAIDER_AI_", "OPENAI_", "ANTHROPIC_")):
+            del os.environ[name]
     os.environ.update(
+        PYTHON_DOTENV_DISABLED="1",
+        GRAIDER_AI_PROFILE="openai_primary",
         DJANGO_SETTINGS_MODULE="config.settings",
         DJANGO_DEBUG="false",
         DJANGO_SECRET_KEY="smoke-test-only-" + "a1B2c3D4e5" * 6,
@@ -62,7 +67,6 @@ def main():
         AWS_ACCESS_KEY_ID="smoke-test-only",
         AWS_SECRET_ACCESS_KEY="smoke-test-only",
         OPENAI_API_KEY="smoke-test-only-not-a-real-key",
-        OPENAI_TIMEOUT_SECONDS="60",
         GRAIDER_USER_DAILY_TOKENS="250000",
         GRAIDER_USER_MONTHLY_TOKENS="500000",
         GRAIDER_GLOBAL_MONTHLY_TOKENS="2000000",
@@ -88,13 +92,6 @@ def main():
             (str(ROOT / "backend"), str(ROOT / "scripts/ai_jobs_verification"))
         ),
     )
-    for name in (
-        "OPENAI_QUESTION_MODEL",
-        "OPENAI_ARTIFACT_MODEL",
-        "OPENAI_MAPPING_MODEL",
-        "OPENAI_GRADING_MODEL",
-    ):
-        os.environ[name] = "gpt-6-luna"
     sys.path.insert(0, str(ROOT / "backend"))
 
     server = None

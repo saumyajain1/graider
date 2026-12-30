@@ -1,6 +1,7 @@
-from types import SimpleNamespace
+import json
 from unittest.mock import patch
 
+from ai.adapters import ProviderResult
 from ai.output_schemas import (
     GeneratedQuestionGradeSchema,
     SubmissionAnswerMappingSchema,
@@ -48,7 +49,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             ),
             (f"{assignment}/submissions/grade", {"regrade": False}, "grade_batch"),
         ]
-        with patch("ai.providers.OpenAI") as provider:
+        with patch("ai.providers.build_adapter") as provider:
             for path, payload, operation in actions:
                 with self.subTest(operation=operation):
                     AIJob.objects.all().delete()
@@ -98,7 +99,7 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
             f"/api/submissions/{self.submission.id}/grade",
             f"{assignment}/submissions/grade",
         ]
-        with patch("ai.providers.OpenAI") as provider:
+        with patch("ai.providers.build_adapter") as provider:
             for path in paths:
                 response = self.client.post(
                     path, {"regrade": False} if path.endswith("/grade") else {}, format="json"
@@ -265,9 +266,9 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
         )
         self.assertEqual(response.status_code, 202)
 
-        def provider(**kwargs):
+        def provider(request):
             self.assertFalse(connection.in_atomic_block)
-            schema = kwargs["response_format"]
+            schema = request.response_format
             if schema == SubmissionAnswerMappingSchema:
                 data = {
                     "answers": [
@@ -296,17 +297,13 @@ class WorkflowAPITests(JobFixtures, TransactionTestCase):
                     "confidence_score": 0.9,
                     "needs_review": False,
                 }
-            return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(parsed=schema.model_validate(data), refusal=None)
-                    )
-                ],
-                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=10, total_tokens=20),
-                _request_id="test",
+            return ProviderResult(
+                json.dumps(data),
+                usage=dict(input_tokens=10, output_tokens=10, total_tokens=20),
+                request_id="test",
             )
 
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=provider)))
+        client = provider
         run_claim(*claim_next(), client=client)
         self.assertFalse(GradingResult.objects.exists())
         run_claim(*claim_next(), client=client)

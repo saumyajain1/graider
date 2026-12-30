@@ -1,4 +1,4 @@
-"""Test-only OpenAI SDK transport; never copied into the production image."""
+"""Test-only SDK transports; never copied into the production image."""
 
 import json
 import os
@@ -8,10 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
-import openai
+import httpx2
 from django.db import connection
-
-REAL_OPENAI = openai.OpenAI
 
 
 def event(kind, **values):
@@ -38,8 +36,16 @@ def pause(marker):
 def reply(request):
     assert not connection.in_atomic_block and connection.get_autocommit()
     payload = json.loads(request.content)
-    schema = payload["response_format"]["json_schema"]["name"]
-    prompt = payload["messages"][-1]["content"]
+    claude = request.url.host == "api.anthropic.com"
+    if claude:
+        assert request.url.path == "/v1/messages"
+        schema = payload["output_config"]["format"]["schema"]["title"]
+        prompt = payload["messages"][-1]["content"]
+    else:
+        assert request.url.host == "api.openai.com"
+        assert request.url.path == "/v1/responses" and payload["store"] is False
+        schema = payload["text"]["format"]["name"]
+        prompt = payload["input"][-1]["content"]
     request_id = uuid4().hex
     event("start", request_id=request_id, schema=schema)
     if os.environ.get("GRAIDER_VERIFY_FAULT") == "dispatch":
@@ -99,38 +105,62 @@ def reply(request):
     else:
         raise AssertionError(f"Unsupported verification schema: {schema}")
     event("end", request_id=request_id, schema=schema)
-    input_tokens = sum(len(message["content"]) for message in payload["messages"]) // 4
+    input_tokens = len(prompt) // 4
     output_tokens = len(json.dumps(output)) // 4
+    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+    if claude:
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg_" + request_id,
+                "type": "message",
+                "model": payload["model"],
+                "stop_reason": "end_turn",
+                "role": "assistant",
+                "content": [{"type": "text", "text": json.dumps(output)}],
+                "usage": usage,
+            },
+        )
     return httpx.Response(
         200,
         headers={"x-request-id": "verification-" + request_id},
         json={
-            "id": "chatcmpl_verification",
-            "object": "chat.completion",
-            "created": 0,
+            "id": "resp_verification",
+            "object": "response",
+            "created_at": 0,
+            "status": "completed",
             "model": payload["model"],
-            "choices": [
+            "output": [
                 {
-                    "index": 0,
-                    "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": json.dumps(output)},
+                    "type": "message",
+                    "id": "msg_test",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": json.dumps(output), "annotations": []}
+                    ],
                 }
             ],
             "usage": {
-                "prompt_tokens": input_tokens,
-                "completion_tokens": output_tokens,
+                **usage,
                 "total_tokens": input_tokens + output_tokens,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens_details": {"reasoning_tokens": 0},
             },
         },
     )
 
 
 def install():
-    def factory(**kwargs):
-        return REAL_OPENAI(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(reply)))
+    # Intercept below the real sync SDKs. The capacity harness also uses HTTP
+    # for its own localhost probes, which must continue to reach the app.
+    def intercept(original):
+        def handle(self, request):
+            if request.url.host in ("localhost", "127.0.0.1"):
+                return original(self, request)
+            return reply(request)
 
-    openai.OpenAI = factory
-    # The subprocess helper initializes Django before installing the transport.
-    from ai import providers as openai_client
+        return handle
 
-    openai_client.OpenAI = factory
+    for lib in (httpx, httpx2):
+        lib.HTTPTransport.handle_request = intercept(lib.HTTPTransport.handle_request)

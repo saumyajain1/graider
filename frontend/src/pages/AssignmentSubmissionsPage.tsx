@@ -1,3 +1,4 @@
+import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -320,9 +321,7 @@ export function AssignmentSubmissionsPage() {
             of filters. The CSV includes every student’s status, total, marks and feedback.
           </p>
           <p className="mt-2 text-sm text-slate-600">
-            On first grading, Graider sends all PDF pages to OpenAI, including names and images, to
-            match work to questions. Images can increase token usage. Regrading uses saved answers,
-            including teacher edits.
+            <ProviderNotice action="grading" />
           </p>
         </header>
         <AIJobNotice job={batchJob} />

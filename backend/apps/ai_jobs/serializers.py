@@ -2,6 +2,8 @@ from datetime import timezone
 
 from rest_framework import serializers
 
+from config.ai_config import PROVIDER_LABELS
+
 from .models import AIJob, AIJobAttempt, JobState
 
 
@@ -64,6 +66,26 @@ class JobSummarySerializer(serializers.ModelSerializer):
     question_part_id = serializers.SerializerMethodField()
     question_part_ids = serializers.SerializerMethodField()
     replace_existing = serializers.SerializerMethodField()
+    provider_labels = serializers.SerializerMethodField()
+
+    def get_provider_labels(self, obj) -> list[str]:
+        # A retry can outlive the deployment whose capabilities the page now shows.
+        labels = []
+        config = obj.input_snapshot.get("configuration")
+        if not isinstance(config, dict):
+            return labels
+        for task, label in (
+            ("question_generation", "Questions"),
+            ("reference_answer", "Reference answers"),
+            ("rubric_generation", "Rubric"),
+            ("answer_mapping", "Answer matching"),
+            ("submission_grading", "Grading"),
+        ):
+            if isinstance(config.get(task), dict):
+                provider = "openai" if obj.version == 1 else config[task].get("provider")
+                if isinstance(provider, str) and provider in PROVIDER_LABELS:
+                    labels.append(f"{label} · {PROVIDER_LABELS[provider]}")
+        return labels
 
     def get_question_part_id(self, obj) -> int | None:
         return obj.input_snapshot.get("options", {}).get("question_part_id")
@@ -92,6 +114,7 @@ class JobSummarySerializer(serializers.ModelSerializer):
             "question_part_id",
             "question_part_ids",
             "replace_existing",
+            "provider_labels",
             "completed_steps",
             "total_steps",
             "cancel_requested",

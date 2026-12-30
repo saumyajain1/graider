@@ -15,6 +15,7 @@ from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
 from apps.ai_jobs.views import background_response
 from apps.grading.services import saved_work
+from config.ai_config import provider_labels
 from config.schema import api_schema
 
 from .models import Assignment, QuestionPart
@@ -56,7 +57,7 @@ class TeacherScopedView(APIView):
         method="get",
         operation_id="upload_limits",
         tag="Assignments",
-        summary="Read assignment and student upload limits in bytes",
+        summary="Read upload limits and AI provider labels by task",
         response=UploadLimitsSerializer,
     )
 )
@@ -64,6 +65,7 @@ class UploadLimitsView(TeacherScopedView):
     def get(self, request):
         return Response(
             {
+                "ai_providers": provider_labels(),
                 "assignment_bytes": settings.GRAIDER_MAX_ASSIGNMENT_UPLOAD_BYTES,
                 "submission_bytes": settings.GRAIDER_MAX_SUBMISSION_UPLOAD_BYTES,
             }

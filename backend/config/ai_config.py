@@ -1,49 +1,52 @@
 """Resolve only the tasks needed at admission. Never consult deployment settings on replay."""
 
 import os
+from dataclasses import dataclass
 from typing import Literal
 
 from ai import prompts
 from ai.exceptions import LLMConfigurationError
 from django.conf import settings
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 # A named profile takes precedence over legacy OPENAI_*_MODEL variables, even
 # when a deployment still has all the old defaults populated in its .env.
 PROFILES = {
+    "claude_primary": ("anthropic", "claude-haiku-5-5"),
     "openai_primary": ("openai", "gpt-6-luna"),
     "openai_mini": ("openai", "gpt-5.4-mini"),
 }
-DEFAULT_AI_PROFILE: str | None = None
-TASK_PROFILE_OVERRIDES: dict[str, str] = {}
-TASK_PROMPT_VERSIONS = {
-    "question_generation": 3,
-    "reference_answer": 3,
-    "rubric_generation": 3,
-    "answer_mapping": 3,
-    "submission_grading": 3,
+DEFAULT_AI_PROFILE = "openai_primary"
+
+
+@dataclass(frozen=True)
+class TaskDefaults:
+    prompt_version: int
+    effort: Literal["low", "medium"]
+    output_tokens: int
+    legacy_model: str
+    legacy_effort: str
+    timeout_seconds: float = 60.0
+    profile: str | None = None
+
+
+# The prompt registry owns the corresponding schema. Legacy names are suffixes
+# of OPENAI_<name>_MODEL and OPENAI_<name>_REASONING_EFFORT.
+TASKS = {
+    "question_generation": TaskDefaults(3, "low", 8192, "QUESTION", "QUESTION"),
+    "reference_answer": TaskDefaults(3, "medium", 3072, "ARTIFACT", "REFERENCE"),
+    "rubric_generation": TaskDefaults(3, "medium", 3072, "ARTIFACT", "RUBRIC"),
+    "answer_mapping": TaskDefaults(3, "medium", 3072, "MAPPING", "MAPPING"),
+    "submission_grading": TaskDefaults(3, "medium", 2048, "GRADING", "GRADING"),
 }
 
-OPERATION_OUTPUT_CAPS = {
+# Immutable historical allowances for v1 reconstruction and v2 replay.
+HISTORICAL_CAPS = {
     "question_generation": 8192,
     "reference_answer": 3072,
     "rubric_generation": 3072,
     "answer_mapping": 3072,
     "submission_grading": 2048,
-}
-LEGACY_MODELS = {
-    "question_generation": "OPENAI_QUESTION_MODEL",
-    "reference_answer": "OPENAI_ARTIFACT_MODEL",
-    "rubric_generation": "OPENAI_ARTIFACT_MODEL",
-    "answer_mapping": "OPENAI_MAPPING_MODEL",
-    "submission_grading": "OPENAI_GRADING_MODEL",
-}
-OPERATION_REASONING_SETTINGS = {
-    "question_generation": ("OPENAI_QUESTION_REASONING_EFFORT", "medium"),
-    "reference_answer": ("OPENAI_REFERENCE_REASONING_EFFORT", "medium"),
-    "rubric_generation": ("OPENAI_RUBRIC_REASONING_EFFORT", "medium"),
-    "answer_mapping": ("OPENAI_MAPPING_REASONING_EFFORT", "low"),
-    "submission_grading": ("OPENAI_GRADING_REASONING_EFFORT", "medium"),
 }
 VALID_REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 
@@ -53,11 +56,31 @@ class TaskIdentity(BaseModel):
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
 
-    provider: Literal["openai"]
-    model: str = Field(max_length=100, pattern=r"^(?:ft:)?(?:gpt-[0-9]|o[0-9])[a-zA-Z0-9._:-]*$")
+    provider: Literal["openai", "anthropic"]
+    model: str
     prompt_version: int
     response_schema: str
-    reasoning_effort: str
+    reasoning_effort: str | None
+
+    @model_validator(mode="after")
+    def supported_model(self):
+        # Pre-Haiku snapshots omitted Claude effort. Never silently switch models.
+        if (self.provider, self.model, self.reasoning_effort) == (
+            "anthropic",
+            "claude-sonnet-4-6",
+            None,
+        ):
+            return self
+        if (self.provider, self.model) not in PROFILES.values():
+            raise ValueError("Unsupported model.")
+        if self.provider == "anthropic":
+            if self.reasoning_effort not in ("low", "medium"):
+                raise ValueError("Unsupported Claude effort.")
+        elif self.reasoning_effort not in VALID_REASONING_EFFORTS or (
+            self.model == "gpt-5.4-mini" and self.reasoning_effort == "max"
+        ):
+            raise ValueError("Unsupported reasoning effort.")
+        return self
 
     def prompt(self, operation: str) -> prompts.Prompt:
         prompt = prompts.get_prompt(operation, self.prompt_version)
@@ -78,50 +101,45 @@ def read_task(operation: str, data: dict) -> TaskConfig:
     except ValidationError:
         raise LLMConfigurationError("Invalid AI task configuration.") from None
     task.prompt(operation)
-    if (
-        task.reasoning_effort not in VALID_REASONING_EFFORTS
-        or task.max_output_tokens > OPERATION_OUTPUT_CAPS[operation]
+    if task.max_output_tokens > max(
+        HISTORICAL_CAPS.get(operation, 0), TASKS[operation].output_tokens
     ):
         raise LLMConfigurationError("Unsupported AI task settings.")
     return task
 
 
-def get_reasoning_effort(operation: str) -> str:
-    name, default = OPERATION_REASONING_SETTINGS[operation]
-    value = os.getenv(name, default).strip().lower()
-    if value not in VALID_REASONING_EFFORTS:
-        raise LLMConfigurationError(f"Invalid {name}.")
-    return value
-
-
 def resolve_identity(operation: str) -> TaskIdentity:
-    """Task env > task source override > deployment env/default > legacy OpenAI.
+    """Task env > task source override > deployment env > legacy > source default.
 
-    GRAIDER_AI_<OPERATION>_{PROFILE,PROMPT_VERSION,OUTPUT_TOKENS,TIMEOUT_SECONDS}
-    override the corresponding settings independently. OpenAI effort and timeout
-    only apply to OpenAI. Credential checks are separate so reads stay keyless.
+    A named profile replaces legacy model selection. Only OpenAI uses legacy
+    effort and timeout overrides. Credential checks are separate for keyless reads.
     """
-    if operation not in OPERATION_OUTPUT_CAPS:
+    if operation not in TASKS:
         raise LLMConfigurationError("Unknown AI task.")
+    task = TASKS[operation]
     prefix = f"GRAIDER_AI_{operation.upper()}_"
-    default = os.getenv("GRAIDER_AI_PROFILE", DEFAULT_AI_PROFILE)
-    profile = os.getenv(prefix + "PROFILE", TASK_PROFILE_OVERRIDES.get(operation, default))
-    if profile is None:
-        provider, model = "openai", os.getenv(LEGACY_MODELS[operation], "gpt-6-luna")
-    elif profile in PROFILES:
-        provider, model = PROFILES[profile]
-    else:
-        raise LLMConfigurationError("Unknown AI profile.")
-    if provider != "openai":
-        raise LLMConfigurationError("Unsupported AI provider.")
+    profile = os.getenv(prefix + "PROFILE", task.profile or os.getenv("GRAIDER_AI_PROFILE"))
     try:
-        version = int(os.getenv(prefix + "PROMPT_VERSION", TASK_PROMPT_VERSIONS[operation]))
+        provider, model = PROFILES[DEFAULT_AI_PROFILE if profile is None else profile]
+    except KeyError:
+        raise LLMConfigurationError("Unknown AI profile.") from None
+    effort_name = prefix + "REASONING_EFFORT"
+    if provider == "openai":
+        if profile is None:
+            model = os.getenv(f"OPENAI_{task.legacy_model}_MODEL", model)
+        if effort_name not in os.environ:
+            effort_name = f"OPENAI_{task.legacy_effort}_REASONING_EFFORT"
+    effort = os.getenv(effort_name, task.effort).strip().lower()
+    if effort not in VALID_REASONING_EFFORTS:
+        raise LLMConfigurationError(f"Invalid {effort_name}.")
+    try:
+        version = int(os.getenv(prefix + "PROMPT_VERSION", task.prompt_version))
         return TaskIdentity(
             provider=provider,
             model=model,
             prompt_version=version,
             response_schema=prompts.get_prompt(operation, version).schema_id,
-            reasoning_effort=get_reasoning_effort(operation),
+            reasoning_effort=effort,
         )
     except (ValueError, TypeError, KeyError):
         raise LLMConfigurationError("Invalid AI model or prompt settings.") from None
@@ -130,10 +148,16 @@ def resolve_identity(operation: str) -> TaskIdentity:
 def resolve_task(operation: str) -> TaskConfig:
     identity = resolve_identity(operation)
     prefix = f"GRAIDER_AI_{operation.upper()}_"
-    cap = OPERATION_OUTPUT_CAPS[operation]
+    task = TASKS[operation]
+    cap = task.output_tokens
     try:
         timeout = float(
-            os.getenv(prefix + "TIMEOUT_SECONDS", os.getenv("OPENAI_TIMEOUT_SECONDS", "60"))
+            os.getenv(
+                prefix + "TIMEOUT_SECONDS",
+                os.getenv("OPENAI_TIMEOUT_SECONDS", task.timeout_seconds)
+                if identity.provider == "openai"
+                else task.timeout_seconds,
+            )
         )
         allowance = int(os.getenv(prefix + "OUTPUT_TOKENS", cap))
     except (ValueError, TypeError, KeyError):
@@ -150,8 +174,23 @@ def resolve_task(operation: str) -> TaskConfig:
     )
 
 
-def provider_key() -> str:
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+def provider_key(provider: str) -> str:
+    name = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}[provider]
+    key = os.getenv(name, "").strip()
     if not key:
         raise LLMConfigurationError("AI credentials are unavailable.")
     return key
+
+
+PROVIDER_LABELS = {"openai": "OpenAI", "anthropic": "Claude (Anthropic)"}
+
+
+def provider_labels() -> dict[str, str]:
+    labels = {}
+    for operation in TASKS:
+        try:
+            provider = resolve_task(operation).provider
+            labels[operation] = PROVIDER_LABELS[provider]
+        except LLMConfigurationError:
+            labels[operation] = "Unavailable"
+    return labels

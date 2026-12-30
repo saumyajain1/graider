@@ -1,3 +1,4 @@
+import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { MathField } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -471,12 +472,10 @@ export function AssignmentQuestionsPage() {
                 Add source text or a PDF on the overview page to use extraction.
               </p>
             )}
-            {assignment.uses_pdf && (
-              <p className="mt-4 text-sm leading-6 text-amber-100">
-                Extract from PDF sends the entire assignment PDF to OpenAI, including page images,
-                names and handwritten notes. Page images can increase token usage.
-              </p>
-            )}
+            <p className="mt-4 text-sm leading-6 text-amber-100">
+              <ProviderNotice action={assignment.uses_pdf ? 'assignment' : 'questions'} />
+              {assignment.uses_pdf && ' Page images can increase token usage.'}
+            </p>
             <AIButton
               job={questionJob}
               busy={generateMutation.isPending}

@@ -24,6 +24,7 @@ export type AIJob = {
   parent_id: string | null
   question_part_id: number | null
   question_part_ids: number[]
+  provider_labels?: string[]
   replace_existing: boolean
   completed_steps: number
   total_steps: number

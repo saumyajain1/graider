@@ -44,7 +44,7 @@ def freeze(snapshot: dict, cache: dict) -> None:
     for task in required_tasks(snapshot):
         if task not in cache:
             config = ai_config.resolve_task(task)
-            ai_config.provider_key()
+            ai_config.provider_key(config.provider)
             cache[task] = config.model_dump(mode="json")
         configuration[task] = cache[task]
     snapshot.update(
@@ -67,7 +67,7 @@ def frozen_task(snapshot: dict, operation: str) -> ai_config.TaskConfig:
             "provider": "openai",
             "prompt_version": version,
             "response_schema": prompts.get_prompt(operation, version).schema_id,
-            "max_output_tokens": ai_config.OPERATION_OUTPUT_CAPS[operation],
+            "max_output_tokens": ai_config.HISTORICAL_CAPS[operation],
             "timeout_seconds": 60.0,
         }
     return ai_config.read_task(operation, data)

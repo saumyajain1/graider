@@ -16,6 +16,7 @@ from config import ai_config
 
 from ..job_management import JobConflict, retry_job
 from ..models import AIJob
+from ..recipes import frozen_task
 from ..scheduler import claim_next
 from .test_admission import JobFixtures
 from .test_contract import FIXTURE, replay
@@ -25,6 +26,41 @@ class ConfigurationTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {}, clear=True))
 
+    def test_historical_limits_and_sonnet_survive_default_changes(self):
+        operation = "answer_mapping"
+        old = ai_config.resolve_task(operation).model_dump()
+        legacy = {
+            "snapshot_version": 1,
+            "prompt_version": 3,
+            "configuration": {operation: {"model": "gpt-6-luna", "reasoning_effort": "low"}},
+        }
+        with patch.dict(
+            ai_config.TASKS,
+            answer_mapping=replace(
+                ai_config.TASKS[operation], output_tokens=256, timeout_seconds=10
+            ),
+        ):
+            self.assertEqual(ai_config.resolve_task(operation).max_output_tokens, 256)
+            task = frozen_task(legacy, operation)
+            self.assertEqual(
+                (task.max_output_tokens, task.timeout_seconds, task.reasoning_effort),
+                (3072, 60, "low"),
+            )
+            old.update(provider="anthropic", model="claude-sonnet-4-6", reasoning_effort=None)
+            self.assertEqual(ai_config.read_task(operation, old).model_dump(), old)
+
+    def test_legacy_effort_precedence_and_isolation(self):
+        os.environ.update(OPENAI_MAPPING_REASONING_EFFORT="low", OPENAI_TIMEOUT_SECONDS="23")
+        self.assertEqual(ai_config.resolve_task("answer_mapping").reasoning_effort, "low")
+        with patch.dict(os.environ, GRAIDER_AI_ANSWER_MAPPING_REASONING_EFFORT="medium"):
+            self.assertEqual(ai_config.resolve_task("answer_mapping").reasoning_effort, "medium")
+        os.environ["GRAIDER_AI_PROFILE"] = "claude_primary"
+        task = ai_config.resolve_task("answer_mapping")
+        self.assertEqual(
+            (task.model, task.reasoning_effort, task.timeout_seconds),
+            ("claude-haiku-5-5", "medium", 60),
+        )
+
     def test_profile_precedence_and_independent_artifact_overrides(self):
         os.environ.update(
             OPENAI_ARTIFACT_MODEL="gpt-5.4-mini", OPENAI_REFERENCE_REASONING_EFFORT="high"
@@ -32,14 +68,17 @@ class ConfigurationTests(SimpleTestCase):
         self.assertEqual(ai_config.resolve_task("reference_answer").model, "gpt-5.4-mini")
         self.assertEqual(ai_config.resolve_task("rubric_generation").model, "gpt-5.4-mini")
         os.environ["GRAIDER_AI_PROFILE"] = "openai_primary"
-        for task in ai_config.OPERATION_OUTPUT_CAPS:
+        for task in ai_config.TASKS:
             self.assertEqual(ai_config.resolve_task(task).model, "gpt-6-luna")
         os.environ["GRAIDER_AI_PROFILE"] = "openai_mini"
-        with patch.dict(ai_config.TASK_PROFILE_OVERRIDES, reference_answer="openai_primary"):
+        with patch.dict(
+            ai_config.TASKS,
+            reference_answer=replace(ai_config.TASKS["reference_answer"], profile="openai_primary"),
+        ):
             self.assertEqual(ai_config.resolve_task("reference_answer").model, "gpt-6-luna")
             self.assertEqual(ai_config.resolve_task("rubric_generation").model, "gpt-5.4-mini")
             os.environ["GRAIDER_AI_REFERENCE_ANSWER_PROFILE"] = "openai_mini"
-            for task in ai_config.OPERATION_OUTPUT_CAPS:
+            for task in ai_config.TASKS:
                 self.assertEqual(ai_config.resolve_task(task).model, "gpt-5.4-mini")
             self.assertEqual(ai_config.resolve_task("reference_answer").reasoning_effort, "high")
 
@@ -72,14 +111,17 @@ class ConfigurationTests(SimpleTestCase):
                 "REGISTRY",
                 {**prompts.REGISTRY, ("submission_grading", 4): replace(original, render=revised)},
             ),
-            patch.dict(ai_config.TASK_PROMPT_VERSIONS, submission_grading=4),
+            patch.dict(
+                ai_config.TASKS,
+                submission_grading=replace(ai_config.TASKS["submission_grading"], prompt_version=4),
+            ),
         ):
             self.assertEqual(replay(case), case["expected"])
             case["snapshot"].update(
                 snapshot_version=2,
                 configuration={
                     task: ai_config.resolve_task(task).model_dump(mode="json")
-                    for task in ai_config.OPERATION_OUTPUT_CAPS
+                    for task in ai_config.TASKS
                 },
             )
             case["snapshot"].pop("prompt_version")
