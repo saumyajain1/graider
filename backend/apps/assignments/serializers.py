@@ -1,4 +1,4 @@
-from ai.preferences import GradingPreferences
+from ai.preferences import GradingPreferences, default_preferences
 from common.math_text import validate_math
 from common.uploads import (
     check_file_size,
@@ -113,6 +113,7 @@ class PreferenceField(serializers.JSONField):
 
 
 class AssignmentSerializer(AssignmentSummarySerializer):
+    grading_defaults = PreferenceField(read_only=True, default=default_preferences)
     grading_preferences = PreferenceField(required=False)
     preferences_version = serializers.IntegerField(required=False, min_value=1)
 
@@ -137,6 +138,7 @@ class AssignmentSerializer(AssignmentSummarySerializer):
             "title",
             "course_name",
             "description",
+            "grading_defaults",
             "grading_preferences",
             "preferences_version",
             "raw_assignment_text",

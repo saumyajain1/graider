@@ -140,3 +140,21 @@ test('concurrent save attempts are rejected without duplicate writes', async () 
   await pending
   assert.equal(writes, 1)
 })
+
+test('generating missing criteria saves rubric edits but leaves preferences for explicit save', async () => {
+  const store = new DraftStore()
+  const writes = []
+  store.register(
+    'preferences',
+    draft(async () => writes.push('preferences')),
+  )
+  store.register(
+    'criterion-1',
+    draft(async () => writes.push('criterion')),
+  )
+  await store.saveAll({ dirtyOnly: true, exclude: 'preferences' })
+  assert.deepEqual(writes, ['criterion'])
+  assert.equal(store.isDirty('preferences'), true)
+  await store.saveAll()
+  assert.deepEqual(writes, ['criterion', 'preferences'])
+})

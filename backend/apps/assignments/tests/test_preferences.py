@@ -51,6 +51,15 @@ class PreferenceTests(JobFixtures, TestCase):
             Assignment().grading_preferences["policies"],
         )
 
+    def test_editor_receives_read_only_defaults_after_customizing(self):
+        original = self.client.get(self.url).data["grading_preferences"]
+        self.save({"mode": "strict"})
+        response = self.client.patch(
+            self.url, {"grading_defaults": {"mode": "lenient"}}, format="json"
+        )
+        self.assertEqual(response.data["grading_defaults"], original)
+        self.assertEqual(response.data["grading_preferences"]["mode"], "strict")
+
     def test_merge_normalization_noop_and_conflict(self):
         first = self.save(
             {

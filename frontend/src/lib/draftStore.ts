@@ -1,5 +1,5 @@
 export type Draft = { dirty: boolean; validate: () => void; save: () => Promise<unknown> }
-export type SaveOptions = { dirtyOnly?: boolean }
+export type SaveOptions = { dirtyOnly?: boolean; exclude?: string }
 
 export class DraftStore {
   private entries = new Map<string, Draft>()
@@ -20,11 +20,11 @@ export class DraftStore {
       draft.dirty = false
     })
   }
-  async saveAll({ dirtyOnly = false }: SaveOptions = {}) {
+  async saveAll({ dirtyOnly = false, exclude }: SaveOptions = {}) {
     if (this.saving) throw new Error('Please wait for saving to finish.')
     this.saving = true
     try {
-      const snapshot = [...this.entries.entries()]
+      const snapshot = [...this.entries.entries()].filter(([key]) => key !== exclude)
       snapshot.forEach(([, draft]) => {
         if (!dirtyOnly || draft.dirty) draft.validate()
       })

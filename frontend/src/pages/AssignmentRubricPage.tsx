@@ -1,3 +1,4 @@
+import { PreferencesEditor } from '../components/PreferencesEditor'
 import { ProviderNotice } from '../components/ProviderNotice'
 import { keys, refreshWorkspace } from '../api/queries'
 import { MathField, MathText } from '../components/MathText'
@@ -35,17 +36,15 @@ function RubricCriterionEditor({
   onSave: (payload: { title: string; description: string; max_points: string }) => Promise<unknown>
   onDelete: () => void
 }) {
-  const [title, setTitle] = useState(criterion.title)
-  const [description, setDescription] = useState(criterion.description)
-  const [maxPoints, setMaxPoints] = useState(criterion.max_points)
-
-  useEffect(() => {
-    setTitle(criterion.title)
-    setDescription(criterion.description)
-    setMaxPoints(criterion.max_points)
-  }, [criterion.title, criterion.description, criterion.max_points])
-
+  const [edits, setEdits] = useState<
+    Partial<Pick<RubricCriterion, 'title' | 'description' | 'max_points'>>
+  >({})
+  const { title, description, max_points: maxPoints } = { ...criterion, ...edits }
   const payload = { title, description, max_points: maxPoints }
+  const save = async () => {
+    await onSave(payload)
+    setEdits({})
+  }
   useDraft(`criterion-${criterion.id}`, {
     dirty:
       title !== criterion.title ||
@@ -55,7 +54,7 @@ function RubricCriterionEditor({
       if (!description.trim()) throw new Error('Each rubric criterion needs a description.')
       requireMarks(maxPoints, title || 'Criterion')
     },
-    save: () => onSave(payload),
+    save,
   })
 
   return (
@@ -63,7 +62,7 @@ function RubricCriterionEditor({
       <div className="grid gap-3 items-center lg:grid-cols-[minmax(7rem,1fr)_minmax(12rem,2.3fr)_5.5rem_auto]">
         <input
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => setEdits({ ...edits, title: event.target.value })}
           className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
           aria-label="Criterion name (optional)"
           placeholder="Name (optional)"
@@ -71,7 +70,7 @@ function RubricCriterionEditor({
         <MathField
           rows={2}
           value={description}
-          onChange={(source) => setDescription(source)}
+          onChange={(source) => setEdits({ ...edits, description: source })}
           className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
           aria-label="Criterion description"
           placeholder="What earns these points?"
@@ -82,7 +81,7 @@ function RubricCriterionEditor({
           max="9999.99"
           step="0.01"
           value={maxPoints}
-          onChange={(event) => setMaxPoints(event.target.value)}
+          onChange={(event) => setEdits({ ...edits, max_points: event.target.value })}
           className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-fuchsia-500"
           aria-label="Maximum points"
           title="Maximum marks"
@@ -92,7 +91,7 @@ function RubricCriterionEditor({
           <button
             type="button"
             onClick={() => {
-              void onSave(payload).catch(() => {})
+              void save().catch(() => {})
             }}
             className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white hover:bg-fuchsia-700"
           >
@@ -384,7 +383,7 @@ export function AssignmentRubricPage() {
       return false
     }
     try {
-      if (!replace) await drafts.saveAll({ dirtyOnly: true })
+      if (!replace) await drafts.saveAll({ dirtyOnly: true, exclude: 'preferences' })
       await generateMutation.mutateAsync({ questionId, replace })
       return true
     } catch (error) {
@@ -402,7 +401,10 @@ export function AssignmentRubricPage() {
     return <div className="text-sm text-slate-600">Loading rubric...</div>
   }
 
-  if (assignmentQuery.isError || rubricQuery.isError) {
+  if (
+    (assignmentQuery.isError && !assignmentQuery.data) ||
+    (rubricQuery.isError && !rubricQuery.data)
+  ) {
     return (
       <QueryError
         error={assignmentQuery.error || rubricQuery.error}
@@ -505,6 +507,10 @@ export function AssignmentRubricPage() {
           </div>
         </section>
 
+        <PreferencesEditor key={assignment.id} assignment={assignment} />
+        {(assignmentQuery.isRefetchError || rubricQuery.isRefetchError) && (
+          <p role="alert">Could not refresh the rubric. Your edits are still here.</p>
+        )}
         {generationMessage && (
           <p role="status" className="rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-800">
             {generationMessage}

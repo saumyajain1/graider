@@ -38,6 +38,7 @@ export type GradingPreferences = {
 }
 
 export type Assignment = {
+  grading_defaults: GradingPreferences
   grading_preferences: GradingPreferences
   preferences_version: number
   id: number
