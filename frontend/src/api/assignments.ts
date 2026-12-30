@@ -20,7 +20,26 @@ export type AssignmentSummary = Pick<
   | 'updated_at'
 >
 
+export type GradingPreferences = {
+  mode: 'strict' | 'balanced' | 'lenient'
+  grading_instructions: string
+  feedback_tone: 'supportive_professional' | 'direct' | 'encouraging'
+  feedback_detail: 'concise' | 'detailed'
+  improvement_suggestions: boolean
+  feedback_instructions: string
+  policies: Array<
+    | 'method_credit'
+    | 'alternative_methods'
+    | 'require_units'
+    | 'reasoning_credit'
+    | 'require_working'
+    | 'ignore_spelling'
+  >
+}
+
 export type Assignment = {
+  grading_preferences: GradingPreferences
+  preferences_version: number
   id: number
   title: string
   course_name: string
@@ -88,6 +107,17 @@ export function updateAssignment(assignmentId: string, payload: AssignmentPayloa
   return apiRequest<Assignment>(`/api/assignments/${assignmentId}`, {
     method: 'PATCH',
     body: toAssignmentFormData(payload),
+  })
+}
+
+export function updateGradingPreferences(
+  assignmentId: string,
+  preferencesVersion: number,
+  changes: Partial<GradingPreferences>,
+) {
+  return apiRequest<Assignment>(`/api/assignments/${assignmentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ preferences_version: preferencesVersion, grading_preferences: changes }),
   })
 }
 

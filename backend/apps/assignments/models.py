@@ -1,3 +1,4 @@
+from ai.preferences import default_preferences
 from common.uploads import object_key
 from django.conf import settings
 from django.db import models
@@ -27,6 +28,8 @@ class Assignment(models.Model):
     title = models.CharField(max_length=255)
     course_name = models.CharField(max_length=255, blank=True)
     description = models.TextField(blank=True)
+    grading_preferences = models.JSONField(default=default_preferences, editable=False)
+    preferences_version = models.PositiveBigIntegerField(default=1, editable=False)
     raw_assignment_text = models.TextField(blank=True)
     source_file = models.FileField(
         upload_to=assignment_source_upload_to,

@@ -11,12 +11,16 @@ def current_grades(assignment):
     # grading call, so its snapshot omits model and prompt settings.
     current = Q(grading_inputs={})
     for question_id, inputs in current_inputs(assignment):
+        # Legacy automatic zeros also stored an irrelevant instructions hash.
+        # Compare the common question inputs, ignoring all policy/model keys.
         blank = {
-            label: value
+            f"grading_inputs__{label}": value
             for label, value in inputs.items()
-            if label not in ("Grading model", "Grading prompt")
+            if label in ("Question", "Shared context", "Reference answer", "Rubric")
         }
-        current |= Q(question_part_id=question_id, grading_inputs__in=[inputs, blank])
+        current |= Q(question_part_id=question_id) & (
+            Q(grading_inputs=inputs) | (~Q(grading_inputs__has_key="Grading model") & Q(**blank))
+        )
     return current & Q(stale_changes=[])
 
 

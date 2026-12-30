@@ -118,6 +118,14 @@ flowchart TD
 
 **Mapping.** One request matches the full student text or original PDF to all scored questions and shared context. Missing, duplicate or unknown keys fail validation. Readable, partial, blank and unreadable answers stay distinct. The prompt asks for every mistake, line break and intermediate step to be preserved. Unclear handwriting gets a reason separate from the transcription. Handwriting accuracy remains unmeasured.
 
+**Assignment preferences.** Existing assignments start with their old descriptions copied into grading instructions. New assignments start with empty instructions. Editing the description now changes the summary only. The preferences editor is pending. The assignment detail API already supports changes.
+
+For a genuinely borderline answer, Balanced chooses the best-supported score, Strict the lower defensible score and Lenient the higher defensible score. Clear evidence should earn the same marks in every mode. The rubric and score limits take priority, followed by the most specific teacher rule, then the mode. Equally specific conflicting rules should trigger review.
+
+All six optional policies start off. A teacher can award method points despite arithmetic slips, accept valid alternative approaches, require appropriate units, credit correct reasoning despite a wrong conclusion, require intermediate work for method points and ignore spelling unless assessed. These can be combined. For example, a student must show the method to earn working credit even when a calculation error is forgiven.
+
+Feedback defaults to concise, supportive and professional, with actionable suggestions when useful. Tone, detail, suggestions and extra wording instructions affect presentation only. Changing preferences can mark existing AI feedback and grades stale and prevent older work in progress from publishing. It never schedules a regrade or clears saved marks. Fully manual grades and automatic blank-answer zeros remain independent of policy.
+
 **Criterion grading.** The grader receives the mapped text for that question with its wording, shared context, maximum, reference, instructions and rubric. Every criterion ID must appear once with feedback and an in-range score to two decimal places at most. The model also supplies overall feedback, reasoning, confidence and a review flag.
 
 The application checks the structure of the response and calculates totals itself. A valid response can still contain an incorrect transcription or an unfair deduction. Compare the marks with the original work and your rubric.

@@ -1,5 +1,6 @@
 from ai.exceptions import LLMConfigurationError
 from ai.operations import Criterion, Part, with_context
+from ai.preferences import GradingPreferences
 from common.fingerprints import fingerprint
 
 from config import ai_config
@@ -10,6 +11,7 @@ def live_parts(assignment, parts=None):
         parts = assignment.question_parts.select_related("reference_answer").prefetch_related(
             "rubric_criteria"
         )
+    preferences = GradingPreferences.stored(assignment.grading_preferences)
     return with_context(
         Part(
             p.id,
@@ -25,7 +27,7 @@ def live_parts(assignment, parts=None):
                 Criterion(c.id, c.title, c.description, c.max_points)
                 for c in p.rubric_criteria.all()
             ),
-            assignment.description,
+            preferences,
         )
         for p in parts
     )
@@ -59,9 +61,13 @@ def grade_fingerprints(
             [row.id, row.title, row.description, format(row.max_points, ".2f")]
             for row in sorted(question.criteria, key=lambda item: item.id)
         ],
-        "Grading instructions": question.instructions,
     }
     if configuration is not None:
+        inputs["Grading instructions"] = question.instructions
+        if configuration.prompt_version >= 4:
+            inputs["Grading preferences"] = question.preferences.model_dump(
+                exclude={"grading_instructions"}
+            )
         # Preserve the v3 digest byte-for-byte. Provider and response schema
         # were implicit for the historical OpenAI grade.v1 contract.
         model = {"model": configuration.model, "reasoning_effort": configuration.reasoning_effort}

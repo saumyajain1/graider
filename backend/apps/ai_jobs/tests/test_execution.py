@@ -138,6 +138,82 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
             self.run_step(claim)
         raise AssertionError("Worker failed to drain")
 
+    def patch_preferences(self, changes, version=1):
+        client = APIClient()
+        client.force_authenticate(self.owner)
+        response = client.patch(
+            f"/api/assignments/{self.assignment.pk}",
+            {"preferences_version": version, "grading_preferences": changes},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def test_preference_change_during_scoring_blocks_publication_but_not_setup(self):
+        setup = self.enqueue("reference_answers", options={"replace_existing": True})
+        self.patch_preferences({"mode": "lenient"})
+        self.drain()
+        setup.refresh_from_db()
+        self.assertEqual(setup.state, "succeeded")
+        job = self.enqueue()
+        self.assertEqual(job.input_snapshot["assignment"]["grading_preferences"]["mode"], "lenient")
+        self.run_step()
+        self.callback = lambda request: self.patch_preferences({"mode": "strict"}, 2)
+        self.drain()
+        job.refresh_from_db()
+        self.assertEqual(job.state, "superseded")
+        self.assertIn("lenient", self.calls[-1].shared_prefix)
+        self.assertFalse(GradingResult.objects.exists())
+
+    def test_policy_changes_warn_on_both_views_without_touching_marks(self):
+        self.patch_preferences({"policies": ["require_units", "method_credit"]})
+        self.enqueue()
+        self.run_step()
+        self.patch_preferences({"policies": ["method_credit", "require_units"]}, 2)
+        self.drain()
+        result = GradingResult.objects.get()
+        self.assertEqual(result.score, 3)
+        self.assertEqual(len(self.calls), 2)
+        client = APIClient()
+        client.force_authenticate(self.owner)
+
+        def check(reasons):
+            detail = client.get(f"/api/submissions/{self.submission.pk}").data
+            self.assertEqual(detail["grading_results"][0]["stale_reasons"], reasons)
+            roster = client.get(f"/api/assignments/{self.assignment.pk}/submissions").data
+            self.assertEqual(roster[0]["stale_count"], int(bool(reasons)))
+
+        check([])
+        self.patch_preferences({"feedback_detail": "detailed"}, 2)
+        check(["Grading preferences changed"])
+        self.assertEqual(LLMUsage.objects.count(), 2)
+        self.assertEqual(GradingResult.objects.get().updated_at, result.updated_at)
+        self.patch_preferences({"feedback_detail": "concise"}, 3)
+        check([])
+
+    def test_blank_zero_ignores_policy_and_model_changes(self):
+        self.submission.answer_parts.create(question_part=self.question, answer_text="")
+        self.enqueue()
+        self.patch_preferences({"grading_instructions": "Use units"})
+        self.drain()
+        self.assertEqual(GradingResult.objects.get().score, 0)
+        self.patch_preferences({"mode": "strict"}, 2)
+        client = APIClient()
+        client.force_authenticate(self.owner)
+        with patch.dict(os.environ, GRAIDER_AI_PROFILE="claude_primary"):
+            self.assertEqual(
+                client.get(f"/api/submissions/{self.submission.pk}").data["grading_results"][0][
+                    "stale_reasons"
+                ],
+                [],
+            )
+            self.assertEqual(
+                client.get(f"/api/assignments/{self.assignment.pk}/submissions").data[0][
+                    "stale_count"
+                ],
+                0,
+            )
+        self.assertFalse(self.calls)
+
     def test_complete_student_uses_rubric_reference_context_and_publishes_atomically(self):
         job = self.enqueue()
         self.run_step()
@@ -149,10 +225,10 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(result.score, 3)
         self.assertEqual(len(result.criterion_results), 2)
         prompt = self.calls[-1].user_prompt
-        for text in ("Reference answer:", "Method", "Answer", "Use x=2.", "2+2=4"):
+        for text in ("reference_answer", "Method", "Answer", "Use x=2.", "2+2=4"):
             self.assertIn(text, prompt)
-        self.assertIn("Grading instructions:", prompt)
-        self.assertRegex(prompt, r"Reference answer:\s*4\b")
+        self.assertIn("grading_instructions", prompt)
+        self.assertEqual(json.loads(self.calls[-1].shared_prefix)["reference_answer"], "4")
         job.refresh_from_db()
         self.assertEqual(job.state, "succeeded")
         self.assertEqual(job.result_reference["submission_id"], self.submission.id)
@@ -395,7 +471,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assertEqual(job.state, "succeeded", job.error_message)
         self.assert_content_cleared(job)
         self.assertEqual(len(self.calls), 3)
-        self.assertIn("2+2=\n5", self.calls[1].user_prompt)
+        self.assertIn(r"2+2=\n5", self.calls[1].user_prompt)
         self.assertFalse(job.steps.exclude(checkpoint={}).exists())
         self.assertFalse(
             AIJobAttempt.objects.filter(step__job=job, step__key="map").exclude(output={}).exists()
@@ -415,8 +491,8 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         )
         self.drain()
         self.assertEqual(len(self.calls), 4)
-        self.assertIn("Corrected line\n42", self.calls[-1].user_prompt)
-        self.assertNotIn("2+2=\n5", self.calls[-1].user_prompt)
+        self.assertIn(r"Corrected line\n42", self.calls[-1].user_prompt)
+        self.assertNotIn(r"2+2=\n5", self.calls[-1].user_prompt)
         untouched.refresh_from_db()
         self.assertEqual(before, untouched.updated_at)
         full = self.enqueue(options={"regrade": True})
@@ -427,7 +503,7 @@ class ExecutionTests(JobFixtures, TransactionTestCase):
         self.assert_content_cleared(full)
         self.assertEqual(full.state, "succeeded", full.error_message)
         self.assertEqual(len(self.calls), 6)
-        self.assertIn("Corrected line\n42", self.calls[-2].user_prompt)
+        self.assertIn(r"Corrected line\n42", self.calls[-2].user_prompt)
         self.assertTrue(all(call.pdf is None for call in self.calls[1:]))
 
     @override_settings(STORAGES=PRIVATE_TEST_STORAGE, GRAIDER_SUBMISSION_PDF_ENABLED=True)

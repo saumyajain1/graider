@@ -4,6 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from ai.preferences import GradingPreferences
 from common.fingerprints import fingerprint
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
@@ -24,7 +25,26 @@ def inputs_unchanged(original, current):
     # Rebuild only teacher-owned inputs. The complete immutable envelope is
     # checked separately against its admission fingerprint.
     metadata = {"snapshot_version", "prompt_version", "output_schema_version", "configuration"}
-    original = {key: value for key, value in original.items() if key not in metadata}
+
+    def comparable(snapshot):
+        value = {key: item for key, item in snapshot.items() if key not in metadata}
+        source = snapshot["assignment"]
+        assignment = dict(source)
+        if snapshot["operation"] == AIJob.Operation.GRADE:
+            # Pre-policy snapshots used the description. A saved blank needs no policy.
+            answers = snapshot["submission"].get("saved_answers")
+            if not answers or any(row["text"].strip() for row in answers.values()):
+                if "grading_preferences" not in source:
+                    assignment["grading_preferences"] = GradingPreferences.stored(
+                        {"grading_instructions": source["description"]}
+                    ).model_dump()
+            else:
+                assignment.pop("grading_preferences", None)
+            assignment.pop("description", None)
+            assignment.pop("updated_at", None)
+        return {**value, "assignment": assignment}
+
+    original, current = comparable(original), comparable(current)
     if original["operation"] not in (AIJob.Operation.REFERENCES, AIJob.Operation.RUBRIC):
         return fingerprint(original) == fingerprint(current)
     # Freeze admission's targets: a missing-only job must not gain new work later.
@@ -187,6 +207,11 @@ def capture_inputs(assignment, operation, options, submission=None, *, parts=Non
             for part in parts
         ],
     }
+    if operation == AIJob.Operation.GRADE:
+        snapshot["assignment"]["grading_preferences"] = GradingPreferences.stored(
+            assignment.grading_preferences
+        ).model_dump()
+        del snapshot["assignment"]["description"]
     if operation == AIJob.Operation.QUESTIONS and options.get("replace_existing"):
         snapshot["impact"] = impact_version(parts, "replace", options)
     elif operation == AIJob.Operation.RUBRIC:

@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from . import prompts
 from .exceptions import LLMGenerationError
+from .preferences import GradingPreferences
 
 
 @dataclass(frozen=True)
@@ -28,8 +29,12 @@ class Part:
     display_order: int
     reference_text: str | None
     criteria: tuple[Criterion, ...]
-    instructions: str
+    preferences: GradingPreferences
     shared_context: str = ""
+
+    @property
+    def instructions(self):
+        return self.preferences.grading_instructions
 
     @property
     def display_label(self):
@@ -53,8 +58,16 @@ def with_context(parts):
     return tuple(replace(p, shared_context=build_shared_context(p, ordered)) for p in ordered)
 
 
+def snapshot_preferences(source: dict) -> GradingPreferences:
+    if "grading_preferences" in source:
+        return GradingPreferences.stored(source["grading_preferences"])
+    # Pre-policy jobs sent the exact original description, including whitespace.
+    return GradingPreferences().model_copy(update={"grading_instructions": source["description"]})
+
+
 def from_snapshot(snapshot: dict) -> AssignmentInput:
     source = snapshot["assignment"]
+    preferences = snapshot_preferences(source)
     parts = [
         Part(
             row["id"],
@@ -70,7 +83,7 @@ def from_snapshot(snapshot: dict) -> AssignmentInput:
                 Criterion(c["id"], c["title"], c["description"], Decimal(c["max_points"]))
                 for c in row["rubric"]
             ),
-            source["description"],
+            preferences,
         )
         for row in snapshot["parts"]
     ]

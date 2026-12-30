@@ -1,3 +1,4 @@
+from ai.preferences import GradingPreferences
 from common.math_text import validate_math
 from common.uploads import (
     check_file_size,
@@ -10,7 +11,9 @@ from common.uploads import (
 from django.conf import settings
 from django.db import transaction
 from drf_spectacular.utils import extend_schema_field
+from pydantic import ValidationError as PolicyError
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 
 from .models import Assignment, QuestionPart
 from .questions import build_part_key
@@ -80,7 +83,39 @@ class AssignmentSummarySerializer(serializers.ModelSerializer):
         return obj.student_count if hasattr(obj, "student_count") else obj.submissions.count()
 
 
+class PreferenceConflict(APIException):
+    status_code = 409
+    default_detail = {
+        "code": "stale_preferences",
+        "detail": "Grading preferences changed. Reload and review the latest settings.",
+    }
+
+
+@extend_schema_field(GradingPreferences.model_json_schema())
+class PreferenceField(serializers.JSONField):
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            raise serializers.ValidationError("Supply a JSON object.")
+        current = getattr(self.parent.instance, "grading_preferences", {})
+        try:
+            return GradingPreferences.model_validate(
+                {**current, **data},
+                context={"previous": current.get("grading_instructions")},
+            ).model_dump()
+        except PolicyError as exc:
+            errors = {}
+            for error in exc.errors(include_input=False, include_url=False):
+                key = error["loc"][0]
+                if key not in GradingPreferences.model_fields:
+                    key = "unknown_field"
+                errors.setdefault(key, []).append(error["msg"])
+            raise serializers.ValidationError(errors) from None
+
+
 class AssignmentSerializer(AssignmentSummarySerializer):
+    grading_preferences = PreferenceField(required=False)
+    preferences_version = serializers.IntegerField(required=False, min_value=1)
+
     readiness = serializers.SerializerMethodField()
 
     @extend_schema_field(ReadinessSerializer)
@@ -102,6 +137,8 @@ class AssignmentSerializer(AssignmentSummarySerializer):
             "title",
             "course_name",
             "description",
+            "grading_preferences",
+            "preferences_version",
             "raw_assignment_text",
             "source_file",
             "source_text_mode",
@@ -133,6 +170,15 @@ class AssignmentSerializer(AssignmentSummarySerializer):
         )
 
     def validate(self, attrs):
+        if "grading_preferences" in attrs and self.instance is not None:
+            if type(self.initial_data.get("preferences_version")) is not int:
+                raise serializers.ValidationError(
+                    {"preferences_version": "Include the current integer preferences version."}
+                )
+        elif "preferences_version" in attrs:
+            raise serializers.ValidationError(
+                {"preferences_version": "Only send a version when editing preferences."}
+            )
         uploaded_file = attrs.get("source_file")
         if attrs.get("source_text_mode") == "file" and uploaded_file is None:
             raise serializers.ValidationError(
@@ -203,6 +249,8 @@ class AssignmentSerializer(AssignmentSummarySerializer):
         return assignment
 
     def update(self, instance, validated_data):
+        version = validated_data.pop("preferences_version", None)
+        preferences = validated_data.pop("grading_preferences", None)
         uploaded_file = validated_data.pop("source_file", None)
         note = instance.ingestion_notes
         source_mode = validated_data.pop("source_text_mode", None)
@@ -225,17 +273,41 @@ class AssignmentSerializer(AssignmentSummarySerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
-        instance.ingestion_notes = "" if instance.raw_assignment_text.strip() else note
+        fields = set(validated_data)
+        if uploaded_file or raw_text_provided:
+            instance.ingestion_notes = "" if instance.raw_assignment_text.strip() else note
+            fields.add("ingestion_notes")
+
+        def persist():
+            if preferences is not None:
+                # Compare and write in one SQL statement, even on SQLite.
+                current = Assignment.objects.filter(pk=instance.pk, preferences_version=version)
+                if version != instance.preferences_version:
+                    raise PreferenceConflict()
+                if preferences != instance.grading_preferences:
+                    if not current.update(
+                        grading_preferences=preferences, preferences_version=version + 1
+                    ):
+                        raise PreferenceConflict()
+                elif not current.exists():
+                    raise PreferenceConflict()
+            if fields:
+                # A stale metadata form must never write an old policy back.
+                instance.save(update_fields=fields | {"updated_at"})
+
         if uploaded_file is not None:
             old_storage = instance.source_file.storage
             old_name = instance.source_file.name
             instance.source_original_filename = original_name(uploaded_file)
+            fields.update({"source_file", "source_original_filename"})
             with stored_upload(instance.source_file, uploaded_file):
                 with transaction.atomic():
-                    instance.save()
+                    persist()
                     delete_name_after_commit(old_storage, old_name)
         else:
-            instance.save()
+            with transaction.atomic():
+                persist()
+        instance.refresh_from_db()
         return instance
 
     def get_source_file_url(self, obj) -> str | None:

@@ -2,6 +2,7 @@
 
 from ai import prompts
 from ai.exceptions import LLMConfigurationError
+from ai.preferences import GradingPreferences
 
 from config import ai_config
 
@@ -92,7 +93,11 @@ def supported(job: AIJob) -> bool:
         if version == SNAPSHOT_VERSION and snapshot["configuration"].keys() != set(tasks):
             return False
         for operation in tasks:
-            frozen_task(snapshot, operation)
-    except (LLMConfigurationError, KeyError, TypeError, AttributeError):
+            task = frozen_task(snapshot, operation)
+            if operation == "submission_grading" and task.prompt_version >= 4:
+                stored = snapshot["assignment"]["grading_preferences"]
+                if GradingPreferences.stored(stored).model_dump() != stored:
+                    return False
+    except (LLMConfigurationError, KeyError, TypeError, AttributeError, ValueError):
         return False
     return True

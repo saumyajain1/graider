@@ -4,7 +4,6 @@ from contextlib import nullcontext
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
-from ai import prompts
 from ai.operations import grade_question_part
 from ai.output_schemas import GeneratedCriterionGradeSchema, GeneratedQuestionGradeSchema
 from django.urls import reverse
@@ -173,19 +172,14 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(warnings(), [])
         with patch.dict("os.environ", OPENAI_GRADING_MODEL="gpt-5.4-mini"):
             self.assertEqual(warnings(), ["Grading model changed"])
-        with (
-            patch.object(
-                prompts,
-                "REGISTRY",
-                {
-                    **prompts.REGISTRY,
-                    ("submission_grading", 4): prompts.REGISTRY["submission_grading", 3],
-                },
-            ),
-            patch.dict("os.environ", GRAIDER_AI_SUBMISSION_GRADING_PROMPT_VERSION="4"),
-        ):
+        with patch.dict("os.environ", GRAIDER_AI_SUBMISSION_GRADING_PROMPT_VERSION="3"):
             self.assertEqual(warnings(), ["Grading prompt changed"])
         self.assignment.description = "Give credit for equivalent answers"
+        self.assignment.save()
+        self.assertEqual(warnings(), [])
+        self.assignment.grading_preferences["grading_instructions"] = (
+            "Give credit for equivalent answers"
+        )
         self.assignment.save()
         self.assertEqual(warnings(), ["Grading instructions changed"])
         self.question.reference_answer.answer_text = "Revised answer"
@@ -438,6 +432,17 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         self.assertEqual(self.submission.total_score, Decimal("2.50"))
         self.assertEqual(self.submission.grading_status, "reviewed")
         self.assertEqual(response.data["criterion_results"][0]["score"], "0.00")
+        self.assignment.grading_preferences["mode"] = "strict"
+        self.assignment.save()
+        self.assertEqual(
+            self.client.get(self.review_url).data["grading_results"][0]["stale_reasons"], []
+        )
+        self.assertEqual(
+            self.client.get(reverse("submission-list", args=[self.assignment.pk])).data[0][
+                "stale_count"
+            ],
+            0,
+        )
         grade.assert_not_called()
 
     def test_partial_scores_remain_blank_and_total_is_incomplete(self):

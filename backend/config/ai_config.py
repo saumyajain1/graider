@@ -37,7 +37,7 @@ TASKS = {
     "reference_answer": TaskDefaults(3, "medium", 3072, "ARTIFACT", "REFERENCE"),
     "rubric_generation": TaskDefaults(3, "medium", 3072, "ARTIFACT", "RUBRIC"),
     "answer_mapping": TaskDefaults(3, "medium", 3072, "MAPPING", "MAPPING"),
-    "submission_grading": TaskDefaults(3, "medium", 2048, "GRADING", "GRADING"),
+    "submission_grading": TaskDefaults(4, "medium", 2048, "GRADING", "GRADING"),
 }
 
 # Immutable historical allowances for v1 reconstruction and v2 replay.

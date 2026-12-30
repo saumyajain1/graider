@@ -16,7 +16,7 @@ from apps.ai_jobs.serializers import JobDetailSerializer
 from apps.ai_jobs.views import background_response
 from apps.grading.services import saved_work
 from config.ai_config import provider_labels
-from config.schema import api_schema
+from config.schema import APIErrorSerializer, api_schema
 
 from .models import Assignment, QuestionPart
 from .questions import normalize_question_order
@@ -96,7 +96,13 @@ class AssignmentListCreateView(TeacherScopedView):
     def get(self, request):
         assignments = (
             Assignment.objects.filter(teacher=request.user)
-            .defer("raw_assignment_text", "description", "ingestion_notes", "source_file")
+            .defer(
+                "raw_assignment_text",
+                "description",
+                "grading_preferences",
+                "ingestion_notes",
+                "source_file",
+            )
             .annotate(
                 student_count=Count("submissions"),
                 final_count=Count("submissions", filter=Q(submissions__grading_status="finalized")),
@@ -142,7 +148,8 @@ class AssignmentListCreateView(TeacherScopedView):
         method="patch",
         operation_id="edit_assignment",
         tag="Assignments",
-        summary="Edit assignment instructions or replace the source",
+        summary="Edit assignment details, grading preferences or source",
+        errors={409: APIErrorSerializer},
         request=AssignmentSerializer,
         response=AssignmentSerializer,
     ),

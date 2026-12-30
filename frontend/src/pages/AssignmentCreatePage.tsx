@@ -101,7 +101,7 @@ export function AssignmentCreatePage() {
                   setForm((current) => ({ ...current, description: event.target.value }))
                 }
                 className="w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none transition focus:border-fuchsia-500"
-                placeholder="Optional assignment summary or grading context."
+                placeholder="Optional assignment summary. This does not affect grading."
               />
             </label>
           </div>

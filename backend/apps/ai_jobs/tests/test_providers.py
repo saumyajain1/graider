@@ -208,7 +208,10 @@ class ProviderTests(Transport, SimpleTestCase):
                     first[0]["text"],
                 )
                 self.assertNotIn("private", first[0]["text"])
-                self.assertTrue(first[1]["text"].endswith(answer))
+                if operation == "submission_grading":
+                    self.assertEqual(json.loads(first[1]["text"])["student_answer"], answer)
+                else:
+                    self.assertTrue(first[1]["text"].endswith(answer))
                 self.student_request(profile, operation, answer)
         self.assertEqual(len(self.requests), 12)
 

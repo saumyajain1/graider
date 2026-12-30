@@ -146,6 +146,23 @@ For mapping, grading and regrading, Graider marks a shared prefix ending after t
 
 A new action, including regrading an existing answer, uses the current settings. Retry or resume keeps the admitted job's provider, model and prompt. Keep old credentials available until pending work drains. Saved responses from Chat Completions can still publish without another request. Remaining supported OpenAI steps run through Responses. Unsupported jobs pause for cancellation and a fresh request. Before rolling back, drain or cancel Claude jobs and back up the database. Reversing grading migration 0003 drops the new per-request details.
 
+### Assignment grading preferences
+
+Back up the database and stop old writers before applying `assignments.0002_grading_preferences`. It initializes missing preferences once using the exact old description as grading instructions. Cosmetic whitespace edits retain the original text to preserve historical grade fingerprints. The description remains intact. Deploy web and worker together. New grades use scoring prompt v4. Existing v3 jobs retain their recipe and published v3 grades can show a prompt-change warning. No grades are regenerated automatically.
+
+To roll back, stop admission, drain or cancel v4 jobs and export preferences before reversing to `assignments 0001`. Reversal drops the preference data and version. Old code reads descriptions as instructions again. Reapplying the migration cannot recover edits made to the separate preferences.
+
+Read `GET /api/assignments/{id}` and send only changed preferences in a JSON PATCH to the same URL. For example, if the returned version is 1, send the following body.
+
+```json
+{
+  "preferences_version": 1,
+  "grading_preferences": { "mode": "strict", "policies": ["require_units"] }
+}
+```
+
+Use the returned version for the next edit. On HTTP 409 (`stale_preferences`), reload and reconcile changes before resubmitting. Omitted settings are preserved. The policies array replaces the selection as a whole. Order is irrelevant and duplicates are rejected. Grading instructions allow 4,000 characters and feedback instructions 2,000. Longer migrated instructions survive unrelated edits. See the generated API schema for choices and [Grading](GRADING.md) for policy effects.
+
 ## Google sign-in and account administration
 
 Google login is optional; password accounts work without it. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), configure branding, an External audience and a Web application client. Request only `openid`, email and profile identity scopes. Separate development/production clients or projects keep callbacks and secrets distinct. Google's [OIDC documentation](https://developers.google.com/identity/openid-connect/openid-connect) describes the identity protocol.

@@ -81,6 +81,11 @@ class GradingResultSerializer(serializers.ModelSerializer):
         current = self.context["fingerprints"].get(result.question_part_id, {})
         reasons = list(result.stale_changes)
         for key, value in result.grading_inputs.items():
+            if key == "Grading instructions" and "Grading model" not in result.grading_inputs:
+                continue  # Historical model-free zero.
+            if key == "Grading preferences" and key not in current:
+                # A switch to a pre-policy prompt is already reported by its version.
+                continue
             reason = key + " changed"
             if current.get(key) != value and reason not in reasons:
                 reasons.append(reason)
