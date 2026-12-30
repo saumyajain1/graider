@@ -17,9 +17,9 @@ django.setup()
 
 from fake_provider import event, install, pause  # noqa: E402
 
-from apps.ai_jobs import engine  # noqa: E402
-from apps.ai_jobs.accounting import AttemptAccounting  # noqa: E402
-from apps.ai_jobs.runtime import Worker  # noqa: E402
+from apps.ai_jobs import scheduler  # noqa: E402
+from apps.ai_jobs.usage import AttemptAccounting  # noqa: E402
+from apps.ai_jobs.worker import Worker  # noqa: E402
 
 
 def main():
@@ -39,7 +39,7 @@ def main():
         from django.core.files.base import ContentFile
 
         from apps.accounts.models import User
-        from apps.ai_jobs.services import enqueue_job
+        from apps.ai_jobs.job_management import enqueue_job
         from apps.assignments.models import Assignment, QuestionPart
         from apps.grading.models import LLMUsage, ReferenceAnswer
 
@@ -84,9 +84,9 @@ def main():
             AttemptAccounting, "finish", boundary(AttemptAccounting.finish, response_only=True)
         )
     elif args.fault == "checkpoint":
-        target = patch.object(engine, "execute_recipe", boundary(engine.execute_recipe))
+        target = patch.object(scheduler, "execute_recipe", boundary(scheduler.execute_recipe))
     elif args.fault == "publication":
-        target = patch.object(engine, "publish", boundary(engine.publish))
+        target = patch.object(scheduler, "publish", boundary(scheduler.publish))
     if target:
         target.start()
     try:
@@ -102,20 +102,22 @@ def main():
             worker.install_signals()
             worker.run()
         elif args.mode == "publish":
-            claim = engine.claim_next()
+            claim = scheduler.claim_next()
             assert claim is None, "Publication-only process must not find remaining AI work."
             if args.fault == "published":
                 pause(os.environ["GRAIDER_VERIFY_MARKER"])
         else:
             for _ in range(200):
                 claim = (
-                    (int(args.claim[0]), UUID(args.claim[1])) if args.claim else engine.claim_next()
+                    (int(args.claim[0]), UUID(args.claim[1]))
+                    if args.claim
+                    else scheduler.claim_next()
                 )
                 if not claim:
                     break
                 if args.fault == "claim":
                     pause(os.environ["GRAIDER_VERIFY_MARKER"])
-                engine.run_claim(*claim)
+                scheduler.run_claim(*claim)
                 if args.mode == "single":
                     break
         print(json.dumps({"finished": True}), flush=True)

@@ -1,5 +1,7 @@
+from common.uploads import delete_upload_after_commit, private_file_response
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_view
@@ -8,18 +10,18 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.ai_jobs.admission import background_response
+from apps.ai_jobs.job_management import lock_coordinator
 from apps.ai_jobs.models import AIJob
 from apps.ai_jobs.serializers import JobDetailSerializer
-from apps.ai_jobs.services import lock_coordinator
+from apps.ai_jobs.views import background_response
 from apps.grading.services import saved_work
-from apps.uploads import delete_upload_after_commit, private_file_response
 from config.schema import api_schema
 
 from .models import Assignment, QuestionPart
+from .questions import normalize_question_order
 from .serializers import (
     AssignmentSerializer,
-    QuestionApprovalSerializer,
+    AssignmentSummarySerializer,
     QuestionGenerateSerializer,
     QuestionPartSerializer,
     QuestionReorderSerializer,
@@ -27,13 +29,6 @@ from .serializers import (
     SourcePreviewSerializer,
     UploadLimitsSerializer,
 )
-
-
-def normalize_question_order(assignment):
-    for index, question in enumerate(assignment.question_parts.order_by("display_order", "id")):
-        if question.display_order != index:
-            question.display_order = index
-            question.save(update_fields=("display_order", "updated_at"))
 
 
 class TeacherScopedView(APIView):
@@ -56,7 +51,15 @@ class TeacherScopedView(APIView):
         )
 
 
-@extend_schema_view(get=api_schema(response=UploadLimitsSerializer))
+@extend_schema_view(
+    get=api_schema(
+        method="get",
+        operation_id="upload_limits",
+        tag="Assignments",
+        summary="Read assignment and student upload limits in bytes",
+        response=UploadLimitsSerializer,
+    )
+)
 class UploadLimitsView(TeacherScopedView):
     def get(self, request):
         return Response(
@@ -68,15 +71,51 @@ class UploadLimitsView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=AssignmentSerializer(many=True)),
-    post=api_schema(request=AssignmentSerializer, response=AssignmentSerializer, code=201),
+    get=api_schema(
+        method="get",
+        operation_id="list_assignments",
+        tag="Assignments",
+        summary="List dashboard summaries without source text",
+        response=AssignmentSummarySerializer(many=True),
+    ),
+    post=api_schema(
+        method="post",
+        operation_id="create_assignment",
+        tag="Assignments",
+        summary="Create an assignment from text or a private file",
+        request=AssignmentSerializer,
+        response=AssignmentSerializer,
+        code=201,
+    ),
 )
 class AssignmentListCreateView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
-        assignments = Assignment.objects.filter(teacher=request.user)
-        serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
+        assignments = (
+            Assignment.objects.filter(teacher=request.user)
+            .defer("raw_assignment_text", "description", "ingestion_notes", "source_file")
+            .annotate(
+                student_count=Count("submissions"),
+                final_count=Count("submissions", filter=Q(submissions__grading_status="finalized")),
+                review_count=Count(
+                    "submissions",
+                    filter=Q(submissions__grading_status__in=["graded", "reviewed", "finalized"]),
+                ),
+            )
+            .prefetch_related(
+                Prefetch(
+                    "question_parts",
+                    queryset=QuestionPart.objects.select_related(
+                        "reference_answer"
+                    ).prefetch_related("rubric_criteria"),
+                    to_attr="setup_parts",
+                )
+            )
+        )
+        serializer = AssignmentSummarySerializer(
+            assignments, many=True, context={"request": request}
+        )
         return Response(serializer.data)
 
     def post(self, request):
@@ -90,9 +129,28 @@ class AssignmentListCreateView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=AssignmentSerializer),
-    patch=api_schema(request=AssignmentSerializer, response=AssignmentSerializer),
-    delete=api_schema(code=204),
+    get=api_schema(
+        method="get",
+        operation_id="get_assignment",
+        tag="Assignments",
+        summary="Read source details and grading readiness",
+        response=AssignmentSerializer,
+    ),
+    patch=api_schema(
+        method="patch",
+        operation_id="edit_assignment",
+        tag="Assignments",
+        summary="Edit assignment instructions or replace the source",
+        request=AssignmentSerializer,
+        response=AssignmentSerializer,
+    ),
+    delete=api_schema(
+        method="delete",
+        operation_id="delete_assignment",
+        tag="Assignments",
+        summary="Delete the assignment, work, jobs and uploads",
+        code=204,
+    ),
 )
 class AssignmentDetailView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -132,10 +190,14 @@ class AssignmentDetailView(TeacherScopedView):
 
 @extend_schema_view(
     get=api_schema(
+        method="get",
+        operation_id="download_assignment",
+        tag="Assignments",
+        summary="Download the original assignment file",
         response={
             (200, "application/pdf"): OpenApiTypes.BINARY,
             (200, "text/plain"): OpenApiTypes.BINARY,
-        }
+        },
     ),
 )
 class AssignmentSourceFileView(TeacherScopedView):
@@ -148,8 +210,22 @@ class AssignmentSourceFileView(TeacherScopedView):
 
 
 @extend_schema_view(
-    get=api_schema(response=QuestionPartSerializer(many=True)),
-    post=api_schema(request=QuestionPartSerializer, response=QuestionPartSerializer, code=201),
+    get=api_schema(
+        method="get",
+        operation_id="list_questions",
+        tag="Questions",
+        summary="Read ordered questions and shared context",
+        response=QuestionPartSerializer(many=True),
+    ),
+    post=api_schema(
+        method="post",
+        operation_id="create_question",
+        tag="Questions",
+        summary="Append a question or shared context",
+        request=QuestionPartSerializer,
+        response=QuestionPartSerializer,
+        code=201,
+    ),
 )
 class QuestionListCreateView(TeacherScopedView):
     parser_classes = [JSONParser]
@@ -159,8 +235,11 @@ class QuestionListCreateView(TeacherScopedView):
         serializer = QuestionPartSerializer(assignment.question_parts.all(), many=True)
         return Response(serializer.data)
 
+    @transaction.atomic
     def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+        )
         serializer = QuestionPartSerializer(
             data=request.data,
             context={"assignment": assignment},
@@ -172,6 +251,10 @@ class QuestionListCreateView(TeacherScopedView):
 
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="extract_questions",
+        tag="Questions",
+        summary="Queue extraction of editable question drafts",
         request=QuestionGenerateSerializer,
         protects_work=True,
         response=JobDetailSerializer,
@@ -194,9 +277,22 @@ class QuestionGenerateView(TeacherScopedView):
 
 @extend_schema_view(
     patch=api_schema(
-        request=QuestionPartSerializer, response=QuestionPartSerializer, protects_work=True
+        method="patch",
+        operation_id="edit_question",
+        tag="Questions",
+        summary="Save edits or approve the displayed version with approve_version",
+        request=QuestionPartSerializer,
+        response=QuestionPartSerializer,
+        protects_work=True,
     ),
-    delete=api_schema(code=204, protects_work=True),
+    delete=api_schema(
+        method="delete",
+        operation_id="delete_question",
+        tag="Questions",
+        summary="Remove a part and its dependent work",
+        code=204,
+        protects_work=True,
+    ),
 )
 class QuestionDetailView(TeacherScopedView):
     parser_classes = [JSONParser]
@@ -207,6 +303,13 @@ class QuestionDetailView(TeacherScopedView):
         question = self.get_question(question_id, lock=True)
         serializer = QuestionPartSerializer(question, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if (
+            serializer.validated_data.get("approve_version", question.updated_at)
+            != question.updated_at
+        ):
+            return Response(
+                {"detail": "Reload and review the changed question before approving."}, status=409
+            )
         affected = saved_work.protect_question(request, question, serializer.validated_data)
         question = serializer.save()
         if affected is not None:
@@ -225,44 +328,29 @@ class QuestionDetailView(TeacherScopedView):
 
 
 @extend_schema_view(
-    post=api_schema(request=QuestionApprovalSerializer, response=QuestionPartSerializer)
-)
-class QuestionApprovalView(TeacherScopedView):
-    parser_classes = [JSONParser]
-
-    @transaction.atomic
-    def post(self, request, question_id):
-        question = self.get_question(question_id, lock=True)
-        serializer = QuestionApprovalSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        if question.updated_at != serializer.validated_data["updated_at"]:
-            return Response(
-                {"detail": "This item changed. Reload and review it before approving."}, status=409
-            )
-        if not question.uncertainty_reason:
-            return Response({"detail": "Only flagged items need approval."}, status=400)
-        if question.part_type == QuestionPart.PartType.QUESTION and not question.max_marks:
-            return Response(
-                {"detail": "Enter and save positive marks before approving."}, status=400
-            )
-        question.teacher_approved = True
-        question.save(update_fields=("teacher_approved", "updated_at"))
-        return Response(QuestionPartSerializer(question).data)
-
-
-@extend_schema_view(
-    post=api_schema(request=QuestionReorderSerializer, response=QuestionPartSerializer(many=True)),
+    post=api_schema(
+        method="post",
+        operation_id="reorder_questions",
+        tag="Questions",
+        summary="Reorder every current part in one transaction",
+        request=QuestionReorderSerializer,
+        response=QuestionPartSerializer(many=True),
+    ),
 )
 class QuestionReorderView(TeacherScopedView):
     parser_classes = [JSONParser]
 
+    @transaction.atomic
     def post(self, request, assignment_id):
-        assignment = self.get_assignment(assignment_id)
+        assignment = get_object_or_404(
+            Assignment.objects.select_for_update(), pk=assignment_id, teacher=request.user
+        )
         serializer = QuestionReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         question_ids = serializer.validated_data["question_ids"]
 
-        existing_ids = list(assignment.question_parts.values_list("id", flat=True))
+        questions_by_id = {q.pk: q for q in assignment.question_parts.select_for_update()}
+        existing_ids = questions_by_id.keys()
         if sorted(question_ids) != sorted(existing_ids):
             return Response(
                 {
@@ -270,8 +358,6 @@ class QuestionReorderView(TeacherScopedView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        questions_by_id = {question.id: question for question in assignment.question_parts.all()}
 
         with transaction.atomic():
             for index, question_id in enumerate(question_ids):
@@ -284,7 +370,14 @@ class QuestionReorderView(TeacherScopedView):
 
 
 @extend_schema_view(
-    post=api_schema(request=SourcePreviewSerializer, response=SourcePreviewResponseSerializer)
+    post=api_schema(
+        method="post",
+        operation_id="preview_source",
+        tag="Assignments",
+        summary="Validate a replacement file without saving it",
+        request=SourcePreviewSerializer,
+        response=SourcePreviewResponseSerializer,
+    )
 )
 class AssignmentSourcePreviewView(TeacherScopedView):
     parser_classes = [MultiPartParser, FormParser]

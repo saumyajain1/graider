@@ -1,32 +1,29 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { getAssignment, listQuestions } from '../api/assignments'
+import { getAssignment } from '../api/assignments'
 import { getApiErrorMessage } from '../api/errors'
 import {
+  exportUrl,
   createSubmission,
-  gradeAllSubmissions,
-  gradePreview,
-  gradeSubmission,
   importSubmissionsCsv,
   listSubmissionImports,
   listSubmissions,
-  listReferenceAnswers,
-  listRubric,
   type SubmissionSummary,
-} from '../api/grading'
+} from '../api/submissions'
+import { gradeAllSubmissions, gradeSubmission } from '../api/grading'
 import { useAIJobs } from '../hooks/useAIJobs'
-import { useConfirmation } from '../hooks/useConfirmation'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { DocumentUpload } from '../components/DocumentUpload'
-import { ReplacementConfirmation } from '../components/ReplacementConfirmation'
+
 import { AIJobNotice } from '../components/AIJobNotice'
 import { AIButton } from '../components/AIButton'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack } from '../components/WorkflowNavigation'
 import { WorkflowDraftProvider, useDraft, useDraftSaves } from '../hooks/useDraftSaves'
 import { SubmissionTable } from '../components/SubmissionTable'
-import { marksInCents } from '../lib/marks'
 
 function getGradeActionLabel(status: SubmissionSummary['grading_status']) {
   if (status === 'grading') {
@@ -43,7 +40,7 @@ export function AssignmentSubmissionsPage() {
   const queryClient = useQueryClient()
   const drafts = useDraftSaves()
   const jobs = useAIJobs()
-  const confirmation = useConfirmation()
+  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
   const batchJob = jobs.find('grade_batch', assignmentId)
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [manualForm, setManualForm] = useState({
@@ -57,77 +54,30 @@ export function AssignmentSubmissionsPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const submissionsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'submissions'],
+    queryKey: keys.assignment(assignmentId, 'submissions'),
     queryFn: () => listSubmissions(assignmentId!),
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
     enabled: Boolean(assignmentId),
   })
 
-  const questionsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'questions'],
-    queryFn: () => listQuestions(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const answersQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'reference-answers'],
-    queryFn: () => listReferenceAnswers(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const rubricQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'rubric'],
-    queryFn: () => listRubric(assignmentId!),
-    enabled: Boolean(assignmentId),
-  })
-  const setupPending = questionsQuery.isPending || answersQuery.isPending || rubricQuery.isPending
-  const setupError = questionsQuery.isError || answersQuery.isError || rubricQuery.isError
-  const questions = (questionsQuery.data ?? []).filter(
-    (question) => question.part_type === 'question',
-  )
-  const setupIssues = questions.length
-    ? questions.flatMap((question) => {
-        const issues: string[] = []
-        if (marksInCents(question.max_marks) === null)
-          issues.push(`${question.display_label}: set positive total marks.`)
-        if (
-          !answersQuery.data
-            ?.find((answer) => answer.question_part_id === question.id)
-            ?.answer_text.trim()
-        )
-          issues.push(`${question.display_label}: add a reference answer.`)
-        const criteria =
-          rubricQuery.data?.find((group) => group.question_part_id === question.id)?.criteria ?? []
-        if (
-          !criteria.length ||
-          criteria.some((criterion) => marksInCents(criterion.max_points) === null) ||
-          criteria.reduce(
-            (sum, criterion) => sum + (marksInCents(criterion.max_points) ?? 0),
-            0,
-          ) !== marksInCents(question.max_marks)
-        )
-          issues.push(`${question.display_label}: rubric points must add up to its total marks.`)
-        return issues
-      })
-    : ['Add at least one scored question.']
-  const gradingReady = !setupPending && !setupError && setupIssues.length === 0
+  const setupIssues = assignmentQuery.data?.readiness.issues ?? []
+  const gradingReady = assignmentQuery.data?.readiness.can_grade ?? false
 
   const importsQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'imports'],
+    queryKey: keys.assignment(assignmentId, 'imports'),
     queryFn: () => listSubmissionImports(assignmentId!),
     enabled: Boolean(assignmentId) && intakeOpen,
   })
 
   const refreshAssignmentData = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'submissions'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'imports'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    await refreshWorkspace(queryClient, assignmentId)
   }
 
   const createMutation = useMutation({
@@ -156,11 +106,9 @@ export function AssignmentSubmissionsPage() {
 
   const importMutation = useMutation({
     mutationFn: (file: File) => importSubmissionsCsv(assignmentId!, file),
-    onSuccess: async (submissions) => {
+    onSuccess: async ({ row_count }) => {
       setErrorMessage(null)
-      setStatusMessage(
-        `${submissions.length} submission${submissions.length === 1 ? '' : 's'} imported.`,
-      )
+      setStatusMessage(`${row_count} submission${row_count === 1 ? '' : 's'} imported.`)
       setCsvFile(null)
       await refreshAssignmentData()
     },
@@ -171,7 +119,8 @@ export function AssignmentSubmissionsPage() {
   })
 
   const gradeMutation = useMutation({
-    mutationFn: ({ id, version }: { id: number; version?: string }) => gradeSubmission(id, version),
+    mutationFn: ({ id, regrade = false }: { id: number; regrade?: boolean }) =>
+      protect((version) => gradeSubmission(id, regrade, version)),
     onSuccess: (receipt) => {
       jobs.track(receipt)
       setErrorMessage(null)
@@ -186,7 +135,8 @@ export function AssignmentSubmissionsPage() {
   })
 
   const gradeAllMutation = useMutation({
-    mutationFn: (version?: string) => gradeAllSubmissions(assignmentId!, version),
+    mutationFn: (regrade: boolean) =>
+      protect((version) => gradeAllSubmissions(assignmentId!, regrade, version)),
     onSuccess: (result) => {
       jobs.track(result)
       setErrorMessage(null)
@@ -252,28 +202,6 @@ export function AssignmentSubmissionsPage() {
     }
   }, [submissions])
 
-  const confirmRegrade = async (student?: SubmissionSummary) => {
-    try {
-      const preview = await gradePreview(
-        student
-          ? `/api/submissions/${student.id}/grade`
-          : `/api/assignments/${assignmentId}/grade-all`,
-      )
-      const scope = student
-        ? student.student_name
-        : 'the class, excluding students whose grades are finalized'
-      const confirmed = await confirmation.ask(
-        `Regrade ${scope}? This will replace marks and feedback for ${preview.grade_count} saved ${preview.grade_count === 1 ? 'answer' : 'answers'}. Teacher edits will be replaced on ${preview.teacher_count} of them. Each student's grades change only after grading succeeds.`,
-      )
-      if (confirmed) {
-        if (student) gradeMutation.mutate({ id: student.id, version: preview.version })
-        else gradeAllMutation.mutate(preview.version)
-      }
-    } catch (error) {
-      setErrorMessage(getApiErrorMessage(error))
-    }
-  }
-
   if (assignmentQuery.isPending || submissionsQuery.isPending) {
     return <div className="text-sm text-slate-600">Loading submissions...</div>
   }
@@ -297,12 +225,7 @@ export function AssignmentSubmissionsPage() {
 
   return (
     <WorkflowDraftProvider value={drafts}>
-      <ReplacementConfirmation
-        confirmation={confirmation}
-        titleText="Confirm regrading"
-        confirmLabel="Regrade"
-        cancelLabel="Keep current grades"
-      />
+      {dialog}
       <div className="min-w-0 space-y-5">
         <header className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm md:p-7">
           <div className="flex flex-wrap items-start justify-between gap-5">
@@ -337,7 +260,7 @@ export function AssignmentSubmissionsPage() {
                   gradeMutation.isPending ||
                   jobs.hasOperation('grade_submission', assignmentId)
                 }
-                onClick={() => gradeAllMutation.mutate(undefined)}
+                onClick={() => gradeAllMutation.mutate(false)}
                 className="h-8 shrink-0 rounded-lg px-3 py-0"
               >
                 {gradeAllMutation.isPending ? 'Grading…' : 'Grade'}
@@ -355,7 +278,8 @@ export function AssignmentSubmissionsPage() {
                     jobs.hasOperation('grade_submission', assignmentId)
                   }
                   aria-label="Regrade class"
-                  onClick={() => void confirmRegrade()}
+                  onClickCapture={rememberTrigger}
+                  onClick={() => gradeAllMutation.mutate(true)}
                 >
                   Regrade
                 </button>
@@ -364,7 +288,7 @@ export function AssignmentSubmissionsPage() {
               <a
                 className="workflow-button h-8 rounded-lg px-3 py-0"
                 title="Export CSV"
-                href={`/api/assignments/${assignment.id}/export.csv`}
+                href={exportUrl(assignment.id)}
               >
                 Export
               </a>
@@ -408,50 +332,27 @@ export function AssignmentSubmissionsPage() {
             className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
             aria-live="polite"
           >
-            <h2 className="font-semibold">
-              {setupPending
-                ? 'Checking grading setup…'
-                : setupError
-                  ? 'Could not check grading setup'
-                  : 'Complete grading setup'}
-            </h2>
-            {!setupPending && !setupError ? (
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {setupIssues.map((issue) => (
-                  <li key={issue}>{issue}</li>
-                ))}
-              </ul>
-            ) : null}
-            {setupError ? (
-              <button
-                type="button"
-                className="mt-3 underline"
-                onClick={() => {
-                  void questionsQuery.refetch()
-                  void answersQuery.refetch()
-                  void rubricQuery.refetch()
-                }}
-              >
-                Retry setup check
-              </button>
-            ) : null}
-            {!setupPending ? (
-              <p className="mt-3">
-                Review{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/questions`}>
-                  questions
-                </Link>
-                ,{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/reference-answers`}>
-                  reference answers
-                </Link>
-                , and{' '}
-                <Link className="underline" to={`/assignments/${assignment.id}/rubric`}>
-                  rubrics
-                </Link>{' '}
-                before grading. You can add submissions now.
-              </p>
-            ) : null}
+            <h2 className="font-semibold">Complete grading setup</h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {setupIssues.map((issue) => (
+                <li key={issue.code + '-' + issue.question_id}>{issue.message}</li>
+              ))}
+            </ul>
+            <p className="mt-3">
+              Review{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/questions`}>
+                questions
+              </Link>
+              ,{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/reference-answers`}>
+                reference answers
+              </Link>
+              , and{' '}
+              <Link className="underline" to={`/assignments/${assignment.id}/rubric`}>
+                rubrics
+              </Link>{' '}
+              before grading. You can add submissions now.
+            </p>
           </section>
         ) : null}
 
@@ -694,6 +595,7 @@ export function AssignmentSubmissionsPage() {
                     job={jobs.forSubmission(submission.id)}
                     aria-label={`${submission.has_grades ? 'Regrade' : 'Grade'} ${submission.student_name} with AI`}
                     busy={busy}
+                    onClickCapture={rememberTrigger}
                     disabled={
                       drafts.isSaving ||
                       createMutation.isPending ||
@@ -708,7 +610,7 @@ export function AssignmentSubmissionsPage() {
                         submission.has_grades ||
                         ['graded', 'reviewed'].includes(submission.grading_status)
                       ) {
-                        void confirmRegrade(submission)
+                        gradeMutation.mutate({ id: submission.id, regrade: true })
                       } else {
                         gradeMutation.mutate({ id: submission.id })
                       }

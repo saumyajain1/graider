@@ -65,6 +65,7 @@ export function isSubmissionGrading(value: unknown): value is SubmissionGrading 
       (result) =>
         record(result) &&
         typeof result.question_part_id === 'number' &&
+        typeof result.updated_at === 'string' &&
         typeof result.max_score === 'string' &&
         typeof result.feedback === 'string' &&
         score(result.score) &&

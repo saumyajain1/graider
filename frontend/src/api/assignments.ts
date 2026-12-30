@@ -1,5 +1,19 @@
-import { apiRequest, confirmationHeaders } from './client'
-import { aiAction } from './jobs'
+import { apiRequest } from './client'
+export function getUploadLimits() {
+  return apiRequest<{ assignment_bytes: number; submission_bytes: number }>('/api/upload-limits')
+}
+export type AssignmentSummary = Pick<
+  Assignment,
+  | 'id'
+  | 'course_name'
+  | 'title'
+  | 'status'
+  | 'approval_pending'
+  | 'question_count'
+  | 'submission_count'
+  | 'created_at'
+  | 'updated_at'
+>
 
 export type Assignment = {
   id: number
@@ -10,29 +24,18 @@ export type Assignment = {
   source_file_url: string | null
   source_filename: string | null
   uses_pdf: boolean
+  readiness: {
+    questions_ready: boolean
+    reference_answers_ready: boolean
+    rubric_ready: boolean
+    can_grade: boolean
+    issues: { code: string; question_id: number | null; display_label: string; message: string }[]
+  }
   approval_pending: boolean
   ingestion_notes: string
   status: string
   question_count: number
   submission_count: number
-  created_at: string
-  updated_at: string
-}
-
-export type QuestionPart = {
-  id: number
-  assignment: number
-  part_key: string
-  source_label: string
-  display_label: string
-  parent_key: string
-  part_type: 'context' | 'question'
-  text: string
-  max_marks: string | null
-  display_order: number
-  created_by_ai: boolean
-  uncertainty_reason: string
-  teacher_approved: boolean
   created_at: string
   updated_at: string
 }
@@ -62,7 +65,7 @@ function toAssignmentFormData(payload: AssignmentPayload) {
 }
 
 export function listAssignments() {
-  return apiRequest<Assignment[]>('/api/assignments/')
+  return apiRequest<AssignmentSummary[]>('/api/assignments')
 }
 
 export function getAssignment(assignmentId: string) {
@@ -70,7 +73,7 @@ export function getAssignment(assignmentId: string) {
 }
 
 export function createAssignment(payload: AssignmentPayload) {
-  return apiRequest<Assignment>('/api/assignments/', {
+  return apiRequest<Assignment>('/api/assignments', {
     method: 'POST',
     body: toAssignmentFormData(payload),
   })
@@ -87,82 +90,6 @@ export function deleteAssignment(assignmentId: string) {
   return apiRequest<void>(`/api/assignments/${assignmentId}`, {
     method: 'DELETE',
   })
-}
-
-export function listQuestions(assignmentId: string) {
-  return apiRequest<QuestionPart[]>(`/api/assignments/${assignmentId}/questions`)
-}
-
-export function createQuestion(
-  assignmentId: string,
-  payload: {
-    source_label?: string
-    parent_key?: string
-    text: string
-    max_marks: string | null
-    part_type: 'context' | 'question'
-  },
-) {
-  return apiRequest<QuestionPart>(`/api/assignments/${assignmentId}/questions`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function updateQuestion(
-  questionId: number,
-  payload: {
-    approve_version?: string
-    source_label?: string
-    parent_key?: string
-    text: string
-    max_marks: string | null
-    part_type: 'context' | 'question'
-  },
-  version?: string,
-) {
-  return apiRequest<QuestionPart>(`/api/assignments/questions/${questionId}`, {
-    headers: confirmationHeaders(version),
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function deleteQuestion(questionId: number, version?: string) {
-  return apiRequest<void>(`/api/assignments/questions/${questionId}`, {
-    headers: confirmationHeaders(version),
-    method: 'DELETE',
-  })
-}
-
-export function reorderQuestions(assignmentId: string, questionIds: number[]) {
-  return apiRequest<QuestionPart[]>(`/api/assignments/${assignmentId}/questions/reorder`, {
-    method: 'POST',
-    body: JSON.stringify({ question_ids: questionIds }),
-  })
-}
-
-export function approveQuestion(question: QuestionPart) {
-  return apiRequest<QuestionPart>(`/api/assignments/questions/${question.id}/approve`, {
-    method: 'POST',
-    body: JSON.stringify({ updated_at: question.updated_at }),
-  })
-}
-
-export function generateQuestions(
-  assignmentId: string,
-  replaceExisting: boolean,
-  usePdf: boolean,
-  version?: string,
-) {
-  return aiAction(
-    `/api/assignments/${assignmentId}/questions/generate`,
-    {
-      replace_existing: replaceExisting,
-      use_pdf: usePdf,
-    },
-    version,
-  )
 }
 
 export function previewAssignmentSource(assignmentId: string, file: File) {

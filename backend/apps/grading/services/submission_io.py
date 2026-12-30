@@ -2,13 +2,12 @@ import csv
 import logging
 from io import StringIO
 
+from common.uploads import UploadTooLarge, check_file_size, check_text_length
 from django.conf import settings
 from django.http import HttpResponse
 
-from apps.uploads import UploadTooLarge, check_file_size, check_text_length
-
 from ..models import StudentSubmission
-from .submission_workflow import question_queryset_for_assignment
+from .review import question_queryset_for_assignment
 
 logger = logging.getLogger(__name__)
 

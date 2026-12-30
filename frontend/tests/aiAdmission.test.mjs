@@ -84,15 +84,15 @@ test('discovers active jobs beyond the recent page and expands child progress', 
   const seen = []
   globalThis.fetch = async (path) => {
     seen.push(path)
-    if (path === '/api/ai/jobs/')
+    if (path === '/api/ai/jobs')
       return response({
         results: [{ id: 'recent', operation: 'questions', created_at: '2026-10-03' }],
         next: null,
       })
-    if (path === '/api/ai/jobs/?active_only=true')
+    if (path === '/api/ai/jobs?active_only=true')
       return response({
         results: [{ id: 'older-batch', operation: 'grade_batch', created_at: '2026-10-01' }],
-        next: 'http://localhost/api/ai/jobs/?active_only=true&page=2',
+        next: 'http://localhost/api/ai/jobs?active_only=true&page=2',
       })
     if (path.includes('page=2'))
       return response({
@@ -115,7 +115,7 @@ test('discovers active jobs beyond the recent page and expands child progress', 
     ['recent', 'older-single', 'older-batch'],
   )
   assert.equal(jobs[2].children[0].state, 'succeeded')
-  assert.ok(seen.includes('/api/ai/jobs/?active_only=true&page=2'))
+  assert.ok(seen.includes('/api/ai/jobs?active_only=true&page=2'))
 })
 
 test('an unexpected AI response preserves the key for checking admission on retry', async () => {
@@ -129,4 +129,28 @@ test('an unexpected AI response preserves the key for checking admission on retr
   await assert.rejects(aiAction('/invalid-receipt', {}), /Could not confirm the AI job/)
   await aiAction('/invalid-receipt', {})
   assert.equal(keys[0], keys[1])
+})
+
+test('impact confirmation reuses the key after lost delivery and cancellation clears it', async () => {
+  setAIActionOwner(44)
+  const keys = []
+  const body = { regrade: true }
+  globalThis.fetch = async (_, options) => {
+    keys.push(options.headers.get('Idempotency-Key'))
+    assert.deepEqual(JSON.parse(options.body), body)
+    if (keys.length === 2) {
+      assert.equal(options.headers.get('X-Confirm-Impact'), 'v1')
+      throw new TypeError('Lost receipt')
+    }
+    if (keys.length === 3) return response(receipt, 202)
+    return response({ code: 'confirmation_required', action: 'regrade', version: 'v1' }, 409)
+  }
+  const send = (version) => aiAction('/action', body, version)
+  await assert.rejects(send())
+  await assert.rejects(send('v1'))
+  await send()
+  assert.equal(new Set(keys).size, 1)
+  await send().catch((error) => error.cancelIntent())
+  await assert.rejects(send())
+  assert.notEqual(keys[3], keys[4])
 })

@@ -16,7 +16,7 @@ The demo runs on a sleeping free service; the first visit can be slow. Use sampl
 - Publish each student's complete result independently while other students continue grading.
 - Sign in with passwords or Google, explicitly connect accounts, and manage profile and credentials.
 - Keep uploads private and enforce teacher access, upload limits and AI usage quotas.
-- Explore the automatically generated API through Swagger UI at `/api/docs/`.
+- Explore Swagger UI at `/api/docs/`. When upgrading, save drafts and refresh open tabs. The [API migration guide](docs/API.md) covers the breaking route and request changes.
 
 ## Before grading
 
@@ -48,6 +48,7 @@ These timings do not measure handwriting accuracy or predict the duration or cos
 
 | Page                                                         | Contents                                                                                            |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| [API migration guide](docs/API.md)                           | Resource paths, saved versions, regrade confirmation and client upgrades                            |
 | [Architecture](docs/ARCHITECTURE.md)                         | System and data diagrams, component boundaries, security and design decisions                       |
 | [Grading workflow](docs/GRADING.md)                          | Assignment preparation, answer mapping, criterion scoring, concurrency, recovery and teacher review |
 | [Benchmarks](docs/BENCHMARKS.md)                             | Current and historical grading timings, test conditions, recovery evidence and reproduction         |

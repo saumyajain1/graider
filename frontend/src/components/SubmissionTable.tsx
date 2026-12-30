@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 
-import type { SubmissionSummary } from '../api/grading'
+import type { SubmissionSummary } from '../api/submissions'
 import type { AIJob } from '../api/jobs'
 import { useAIJobs } from '../hooks/useAIJobs'
 import { flattenJobs } from '../lib/aiJobs'

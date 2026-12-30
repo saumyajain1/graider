@@ -1,9 +1,8 @@
+import { keys } from '../api/queries'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { apiRequest } from '../api/client'
-
-type UploadLimits = { assignment_bytes: number; submission_bytes: number }
+import { getUploadLimits } from '../api/assignments'
 
 export function DocumentUpload({
   kind,
@@ -16,8 +15,8 @@ export function DocumentUpload({
 }) {
   const [error, setError] = useState('')
   const { data, isError } = useQuery({
-    queryKey: ['upload-limits'],
-    queryFn: () => apiRequest<UploadLimits>('/api/assignments/upload-limits'),
+    queryKey: keys.limits,
+    queryFn: getUploadLimits,
   })
   const limit = data?.[kind === 'assignment' ? 'assignment_bytes' : 'submission_bytes']
   const size =

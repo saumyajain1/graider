@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -21,7 +22,7 @@ export function PasswordRecoveryPage({ confirm = false }: { confirm?: boolean })
           })
         : requestPasswordReset(email),
     onSuccess: () => {
-      if (confirm) queryClient.removeQueries({ queryKey: ['auth', 'me'] })
+      if (confirm) queryClient.removeQueries({ queryKey: keys.session })
     },
   })
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useRef } from 'react'
 import type { SubmissionListView } from '../lib/submissionList'
 import { useQuery } from '@tanstack/react-query'
@@ -17,7 +18,7 @@ export function ReviewedQuestions() {
   const views = useOutletContext<Map<string, SubmissionListView>>()
   const { assignmentId } = useParams()
   const assignment = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     refetchOnMount: 'always',
   })

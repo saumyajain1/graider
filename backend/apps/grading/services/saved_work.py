@@ -3,9 +3,10 @@
 import json
 from decimal import Decimal
 
+from common.confirmation import check_impact
 from django.core.serializers.json import DjangoJSONEncoder
-from django.utils.crypto import constant_time_compare, salted_hmac
-from rest_framework.exceptions import APIException, ValidationError
+from django.utils.crypto import salted_hmac
+from rest_framework.exceptions import ValidationError
 
 from apps.assignments.models import Assignment, QuestionPart
 
@@ -16,14 +17,10 @@ from ..models import (
     SubmissionAnswerPart,
 )
 from .mark_scaling import scale_criteria, scale_marks
-from .submission_workflow import calculate_submission_total
+from .review import calculate_submission_total
 
 RUBRIC = "Rubric changed"
 MARKS = "Maximum marks changed"
-
-
-class ConfirmationRequired(APIException):
-    status_code = 409
 
 
 def lock_assignment(assignment_id):
@@ -71,19 +68,6 @@ def impact_version(parts, action, intent, *, lock=False):
 def confirm_change(request, parts, action, intent=None):
     version = impact_version(parts, action, intent, lock=True)
     check_impact(request.headers.get("X-Confirm-Impact", ""), version, action)
-
-
-def check_impact(received, version, action):
-    if not constant_time_compare(received.encode(), version.encode()):
-        raise ConfirmationRequired(
-            {
-                "detail": "Saved work is affected. Review the change and confirm again."
-                if version
-                else "Saved work changed. Reload before trying again.",
-                "action": action,
-                "version": version,
-            }
-        )
 
 
 def refresh_totals(assignment, affected):

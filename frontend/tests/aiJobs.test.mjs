@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coversQuestion, flattenJobs, isJobReceipt, pollingDelay } from '../src/lib/aiJobs.ts'
+import {
+  coversQuestion,
+  flattenJobs,
+  isJobReceipt,
+  pollingDelay,
+  publications,
+} from '../src/lib/aiJobs.ts'
 
 test('polls runnable work and backs off outages, without polling paused or finished jobs', () => {
   assert.equal(pollingDelay([{ state: 'queued' }], 0), 3000)
@@ -43,4 +49,17 @@ test('distinguishes complete job metadata from legacy responses and malformed re
     { ...job, question_part_ids: undefined },
   ])
     assert.equal(isJobReceipt(data), false)
+})
+
+test('initial discovery skips history but refreshes students published during or after load', () => {
+  const before = {
+    id: 'old',
+    state: 'succeeded',
+    operation: 'grade_submission',
+    finished_at: '2026-01-01T00:00:00Z',
+  }
+  const recent = { ...before, id: 'new', finished_at: '2026-01-01T00:00:02Z' }
+  const jobs = [{ ...recent, operation: 'grade_batch', children: [before, recent] }]
+  assert.deepEqual(publications(jobs, Date.parse('2026-01-01T00:00:01Z')), [recent])
+  assert.deepEqual(publications(jobs), [before, recent])
 })

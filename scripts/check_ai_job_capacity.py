@@ -291,7 +291,7 @@ def main():
                     ),
                 )
             if timed_only:
-                from apps.ai_jobs.services import enqueue_job
+                from apps.ai_jobs.job_management import enqueue_job
 
                 parent, _ = enqueue_job(
                     owner=teacher, operation=AIJob.Operation.BATCH, assignment_id=assignment.id
@@ -299,8 +299,8 @@ def main():
                 if args.scoring_only:
                     from django.test import override_settings
 
-                    from apps.ai_jobs.engine import claim_next, run_claim
                     from apps.ai_jobs.models import AIJobStep
+                    from apps.ai_jobs.scheduler import claim_next, run_claim
 
                     sys.path.insert(0, str(ROOT / "scripts/ai_jobs_verification"))
                     from fake_provider import install
@@ -451,7 +451,11 @@ def main():
                 until = time.monotonic() + 180
                 while time.monotonic() < until:
                     accepted = time.monotonic()
-                    response = request("POST", f"/api/assignments/{assignment.id}/grade-all", {})
+                    response = request(
+                        "POST",
+                        f"/api/assignments/{assignment.id}/submissions/grade",
+                        {"regrade": False},
+                    )
                     if response.status_code == 202:
                         break
                     assert response.status_code == 503, response.text
@@ -478,7 +482,7 @@ def main():
                     heartbeat_started = time.monotonic()
                     assert client.get("/health/").status_code == 200
                     health_latencies.append(time.monotonic() - heartbeat_started)
-                    progress = request("GET", f"/api/ai/jobs/{parent_id}/")
+                    progress = request("GET", f"/api/ai/jobs/{parent_id}")
                     assert progress.status_code == 200, progress.text
                     children = progress.json()["children"]
                     parent_state = progress.json()["state"]
@@ -512,9 +516,7 @@ def main():
                             )
                         }
                     else:
-                        detail = request(
-                            "GET", f"/api/submissions/{completed[0]['id']}/grading"
-                        ).json()
+                        detail = request("GET", f"/api/submissions/{completed[0]['id']}").json()
                     assert len(detail["grading_results"]) == 10
                     assert all(
                         len(row["criterion_results"]) == 2 for row in detail["grading_results"]
@@ -538,8 +540,8 @@ def main():
                 raise AssertionError("10x10 workload exceeded the 900-second target.")
             if args.quiet_observation:
                 # Confirm normal owned API visibility after the recorded grading interval.
-                assert request("GET", f"/api/ai/jobs/{parent_id}/").json()["state"] == "succeeded"
-                detail = request("GET", f"/api/submissions/{completed[0]['id']}/grading").json()
+                assert request("GET", f"/api/ai/jobs/{parent_id}").json()["state"] == "succeeded"
+                detail = request("GET", f"/api/submissions/{completed[0]['id']}").json()
                 assert len(detail["grading_results"]) == 10
             report.update(
                 workload_seconds=round(time.monotonic() - accepted, 2),
@@ -645,7 +647,7 @@ def main():
                 docker("restart", "--time", "25", container)
                 ready()
                 report["restart_web_ready_seconds"] = round(time.monotonic() - restart, 2)
-                restored = request("GET", f"/api/ai/jobs/{parent_id}/")
+                restored = request("GET", f"/api/ai/jobs/{parent_id}")
                 assert restored.status_code == 200 and restored.json()["state"] == "succeeded"
                 assert GradingResult.objects.count() == 100
                 assert (

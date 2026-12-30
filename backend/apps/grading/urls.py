@@ -1,30 +1,39 @@
 from django.urls import path
 
-from .views import (
-    AssignmentExportCsvView,
-    AssignmentGradeAllView,
-    GradingResultDetailView,
-    MappedAnswerEditView,
+from .api.commands import ClassGradeView, SubmissionGradeView
+from .api.reference_answers import (
     ReferenceAnswerDetailView,
     ReferenceAnswerGenerateView,
-    ReferenceAnswerListCreateView,
+    ReferenceAnswerListView,
+)
+from .api.review import (
+    GradeView,
+    MappedAnswerEditView,
     RemovedQuestionNoticeView,
-    RubricCriterionDetailView,
-    RubricGenerateView,
-    RubricListCreateView,
     SubmissionDetailView,
     SubmissionFinalizeView,
-    SubmissionGradeView,
-    SubmissionGradingView,
-    SubmissionImportCsvView,
+    SubmissionReopenView,
+)
+from .api.rubrics import (
+    RubricCriterionCreateView,
+    RubricCriterionDetailView,
+    RubricGenerateView,
+    RubricListView,
+)
+from .api.submissions import (
+    AssignmentExportCsvView,
     SubmissionImportFileView,
     SubmissionImportListView,
     SubmissionListCreateView,
-    SubmissionReopenView,
     SubmissionResponseFileView,
 )
 
 urlpatterns = [
+    path(
+        "questions/<int:question_id>/rubric-criteria",
+        RubricCriterionCreateView.as_view(),
+        name="rubric-criterion-create",
+    ),
     path(
         "submissions/<int:submission_id>/removed-questions/<int:question_id>",
         RemovedQuestionNoticeView.as_view(),
@@ -37,7 +46,7 @@ urlpatterns = [
     ),
     path(
         "assignments/<int:assignment_id>/reference-answers",
-        ReferenceAnswerListCreateView.as_view(),
+        ReferenceAnswerListView.as_view(),
         name="reference-answer-list",
     ),
     path(
@@ -46,13 +55,13 @@ urlpatterns = [
         name="reference-answer-generate",
     ),
     path(
-        "reference-answers/<int:reference_answer_id>",
+        "questions/<int:question_id>/reference-answer",
         ReferenceAnswerDetailView.as_view(),
         name="reference-answer-detail",
     ),
     path(
         "assignments/<int:assignment_id>/rubric",
-        RubricListCreateView.as_view(),
+        RubricListView.as_view(),
         name="rubric-list",
     ),
     path(
@@ -71,17 +80,12 @@ urlpatterns = [
         name="submission-list",
     ),
     path(
-        "assignments/<int:assignment_id>/submissions/import-csv",
-        SubmissionImportCsvView.as_view(),
-        name="submission-import-csv",
-    ),
-    path(
-        "assignments/<int:assignment_id>/imports",
+        "assignments/<int:assignment_id>/submission-imports",
         SubmissionImportListView.as_view(),
         name="submission-import-list",
     ),
     path(
-        "assignments/<int:assignment_id>/imports/<int:import_id>/file",
+        "submission-imports/<int:import_id>/file",
         SubmissionImportFileView.as_view(),
         name="submission-import-file",
     ),
@@ -91,7 +95,7 @@ urlpatterns = [
         name="submission-detail",
     ),
     path(
-        "submissions/<int:submission_id>/response-file",
+        "submissions/<int:submission_id>/file",
         SubmissionResponseFileView.as_view(),
         name="submission-response-file",
     ),
@@ -101,19 +105,14 @@ urlpatterns = [
         name="submission-grade",
     ),
     path(
-        "assignments/<int:assignment_id>/grade-all",
-        AssignmentGradeAllView.as_view(),
-        name="assignment-grade-all",
+        "assignments/<int:assignment_id>/submissions/grade",
+        ClassGradeView.as_view(),
+        name="class-grade",
     ),
     path(
-        "submissions/<int:submission_id>/grading",
-        SubmissionGradingView.as_view(),
-        name="submission-grading",
-    ),
-    path(
-        "grading-results/<int:grading_result_id>",
-        GradingResultDetailView.as_view(),
-        name="grading-result-detail",
+        "submissions/<int:submission_id>/grades/<int:question_id>",
+        GradeView.as_view(),
+        name="submission-question-grade",
     ),
     path(
         "submissions/<int:submission_id>/reopen",

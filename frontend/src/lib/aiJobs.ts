@@ -53,3 +53,18 @@ export function pollingDelay(jobs: AIJob[] | undefined, failures: number, unauth
   if (failures) return Math.min(30_000, 3_000 * 2 ** Math.min(failures, 4))
   return jobs?.some((job) => runnableJobStates.includes(job.state)) ? 3_000 : false
 }
+
+// On a fresh page the initial resource reads already include historical publications.
+// Always process later discoveries, including jobs running when the page opened.
+export function publications(jobs: AIJob[], firstLoadStarted?: number) {
+  return flattenJobs(jobs).filter(
+    (job) =>
+      job.state === 'succeeded' &&
+      job.operation !== 'grade_batch' &&
+      !(
+        firstLoadStarted !== undefined &&
+        job.finished_at &&
+        Date.parse(job.finished_at) < firstLoadStarted
+      ),
+  )
+}

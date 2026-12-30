@@ -39,6 +39,10 @@ from .throttles import IPScopedRateThrottle
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="register",
+        tag="Accounts",
+        summary="Create a teacher account and start a session",
         request=RegisterSerializer,
         response=UserSerializer,
         code=201,
@@ -61,7 +65,13 @@ class RegisterView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
     post=api_schema(
-        request=LoginSerializer, response=UserSerializer, errors={429: APIErrorSerializer}
+        method="post",
+        operation_id="login",
+        tag="Accounts",
+        summary="Start a password session",
+        request=LoginSerializer,
+        response=UserSerializer,
+        errors={429: APIErrorSerializer},
     ),
 )
 class LoginView(APIView):
@@ -79,7 +89,13 @@ class LoginView(APIView):
 
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
-    post=api_schema(code=204),
+    post=api_schema(
+        method="post",
+        operation_id="logout",
+        tag="Accounts",
+        summary="End the current session",
+        code=204,
+    ),
 )
 class LogoutView(APIView):
     permission_classes = [permissions.AllowAny]
@@ -93,10 +109,40 @@ class LogoutView(APIView):
 @method_decorator(ensure_csrf_cookie, name="dispatch")
 @extend_schema_view(
     get=api_schema(
-        response=UserSerializer, errors={401: APIErrorSerializer, 429: APIErrorSerializer}
+        method="get",
+        operation_id="current_user",
+        tag="Accounts",
+        summary="Bootstrap CSRF and check the session",
+        response=UserSerializer,
+        errors={401: APIErrorSerializer, 429: APIErrorSerializer},
     ),
 )
 class MeView(APIView):
+    def get_permissions(self):
+        return (
+            [permissions.IsAuthenticated()]
+            if self.request.method == "PATCH"
+            else super().get_permissions()
+        )
+
+    def get_throttles(self):
+        return [] if self.request.method == "PATCH" else super().get_throttles()
+
+    @api_schema(
+        method="patch",
+        operation_id="update_profile",
+        tag="Accounts",
+        summary="Update the signed-in teacher’s name",
+        request=ProfileUpdateSerializer,
+        response=UserSerializer,
+    )
+    def patch(self, request):
+        serializer = ProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        request.user.full_name = serializer.validated_data["full_name"]
+        request.user.save(update_fields=["full_name"])
+        return Response(UserSerializer(request.user).data)
+
     permission_classes = [permissions.AllowAny]
     throttle_classes = [IPScopedRateThrottle]
     throttle_scope = "auth_me"
@@ -112,7 +158,15 @@ class MeView(APIView):
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
-@extend_schema_view(get=api_schema(response=AuthOptionsSerializer))
+@extend_schema_view(
+    get=api_schema(
+        method="get",
+        operation_id="login_options",
+        tag="Accounts",
+        summary="Discover available sign-in and recovery methods",
+        response=AuthOptionsSerializer,
+    )
+)
 class AuthOptionsView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -128,6 +182,10 @@ class AuthOptionsView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="google_sign_in",
+        tag="Accounts",
+        summary="Start Google sign-in or explicit account linking",
         request=GoogleStartSerializer,
         response=GoogleRedirectSerializer,
         errors={429: APIErrorSerializer, 503: APIErrorSerializer},
@@ -156,20 +214,16 @@ class GoogleStartView(APIView):
 
 
 @method_decorator(csrf_protect, name="dispatch")
-@extend_schema_view(patch=api_schema(request=ProfileUpdateSerializer, response=UserSerializer))
-class ProfileUpdateView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def patch(self, request):
-        serializer = ProfileUpdateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        request.user.full_name = serializer.validated_data["full_name"]
-        request.user.save(update_fields=["full_name"])
-        return Response(UserSerializer(request.user).data)
-
-
-@method_decorator(csrf_protect, name="dispatch")
-@extend_schema_view(post=api_schema(request=PasswordChangeSerializer, response=UserSerializer))
+@extend_schema_view(
+    post=api_schema(
+        method="post",
+        operation_id="change_password",
+        tag="Accounts",
+        summary="Change the current password",
+        request=PasswordChangeSerializer,
+        response=UserSerializer,
+    )
+)
 class PasswordChangeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [IPScopedRateThrottle]
@@ -189,6 +243,10 @@ class PasswordChangeView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="request_reset",
+        tag="Accounts",
+        summary="Request recovery without disclosing registered emails",
         request=PasswordResetRequestSerializer,
         response=AccountMessageSerializer,
         errors={429: APIErrorSerializer, 503: APIErrorSerializer},
@@ -238,6 +296,10 @@ class PasswordResetRequestView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 @extend_schema_view(
     post=api_schema(
+        method="post",
+        operation_id="confirm_reset",
+        tag="Accounts",
+        summary="Set a password using a valid reset token",
         request=PasswordResetConfirmSerializer,
         response=AccountMessageSerializer,
         errors={429: APIErrorSerializer},
@@ -265,7 +327,16 @@ class PasswordResetConfirmView(APIView):
 
 
 @method_decorator(csrf_protect, name="dispatch")
-@extend_schema_view(post=api_schema(request=DisconnectAccountSerializer, response=UserSerializer))
+@extend_schema_view(
+    post=api_schema(
+        method="post",
+        operation_id="disconnect_account",
+        tag="Accounts",
+        summary="Unlink a provider while retaining login access",
+        request=DisconnectAccountSerializer,
+        response=UserSerializer,
+    )
+)
 class DisconnectAccountView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [IPScopedRateThrottle]

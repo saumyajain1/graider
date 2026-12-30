@@ -15,15 +15,21 @@ class JobRetrySerializer(serializers.Serializer):
     confirm_possible_charge = serializers.BooleanField(default=False)
 
 
-class RegradePreviewSerializer(serializers.Serializer):
-    teacher_count = serializers.IntegerField()
-    grade_count = serializers.IntegerField()
-    version = serializers.CharField()
-
-
 class GradingJobRequestSerializer(serializers.Serializer):
-    grade_version = serializers.CharField(max_length=64, required=False)
-    regrade = serializers.BooleanField(default=False)
+    regrade = serializers.BooleanField()
+
+    def to_internal_value(self, data):
+        if (
+            not isinstance(data, dict)
+            or set(data) - self.fields.keys()
+            or type(data.get("regrade")) is not bool
+        ):
+            raise serializers.ValidationError(
+                {
+                    "detail": "Send explicit grading intent and supported fields only. Refresh outdated tabs."
+                }
+            )
+        return super().to_internal_value(data)
 
 
 class SubmissionGradeRequestSerializer(GradingJobRequestSerializer):

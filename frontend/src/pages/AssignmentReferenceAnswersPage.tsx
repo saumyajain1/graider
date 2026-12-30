@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -6,12 +7,11 @@ import { useParams } from 'react-router-dom'
 import { getAssignment } from '../api/assignments'
 import { getApiErrorMessage } from '../api/errors'
 import {
-  createReferenceAnswer,
+  saveReferenceAnswer,
   generateReferenceAnswers,
   listReferenceAnswers,
-  updateReferenceAnswer,
   type ReferenceAnswerItem,
-} from '../api/grading'
+} from '../api/referenceAnswers'
 import { useAIJobs } from '../hooks/useAIJobs'
 import type { AIJob } from '../api/jobs'
 import { AIButton } from '../components/AIButton'
@@ -117,38 +117,24 @@ export function AssignmentReferenceAnswersPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const answersQuery = useQuery({
-    queryKey: ['assignments', assignmentId, 'reference-answers'],
+    queryKey: keys.assignment(assignmentId, 'reference-answers'),
     queryFn: () => listReferenceAnswers(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const saveMutation = useMutation({
     mutationFn: async (payload: { item: ReferenceAnswerItem; answer_text: string }) => {
-      if (payload.item.id) {
-        return updateReferenceAnswer(payload.item.id, {
-          answer_text: payload.answer_text,
-          source: 'teacher',
-        })
-      }
-
-      return createReferenceAnswer(assignmentId!, {
-        question_part_id: payload.item.question_part_id,
-        answer_text: payload.answer_text,
-      })
+      return saveReferenceAnswer(payload.item.question_part_id, payload.answer_text)
     },
     onSuccess: async () => {
       setErrorMessage(null)
-      await queryClient.invalidateQueries({
-        queryKey: ['assignments', assignmentId, 'reference-answers'],
-      })
-      await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
     },
     onError: (error) => setErrorMessage(getApiErrorMessage(error)),
   })

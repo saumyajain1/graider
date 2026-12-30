@@ -1,3 +1,4 @@
+from django.conf import settings
 from drf_spectacular.utils import OpenApiResponse
 from rest_framework.generics import GenericAPIView, ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -6,15 +7,37 @@ from rest_framework.response import Response
 
 from config.schema import APIErrorSerializer, api_schema
 
+from .job_management import WorkerUnavailable, cancel_job, enqueue_job, retry_job
 from .models import ACTIVE_STATES, AIJob
-from .runtime import notify_worker
+from .notifications import notify_worker
 from .serializers import (
     JobDetailSerializer,
     JobFilterSerializer,
     JobRetrySerializer,
     JobSummarySerializer,
 )
-from .services import WorkerUnavailable, cancel_job, retry_job
+
+
+def require_worker():
+    if not settings.GRAIDER_AI_JOBS_ENABLED:
+        raise WorkerUnavailable("AI processing is paused for maintenance. Please try again later.")
+    if not notify_worker():
+        raise WorkerUnavailable()
+
+
+def background_response(request, operation, assignment, *, options, submission=None):
+    job, _ = enqueue_job(
+        owner=request.user,
+        check_worker=require_worker,
+        operation=operation,
+        assignment_id=assignment.id,
+        submission_id=submission.id if submission else None,
+        options=options,
+        confirmation_version=request.headers.get("X-Confirm-Impact", ""),
+        request_key=request.headers.get("Idempotency-Key"),
+    )
+    return Response(JobDetailSerializer(job).data, status=202)
+
 
 CONFLICT = {409: OpenApiResponse(APIErrorSerializer, description="Job state or inputs conflict.")}
 
@@ -41,10 +64,12 @@ class JobListView(ListAPIView):
         return queryset.select_related("assignment", "submission").prefetch_related("steps")
 
     @api_schema(
+        method="get",
+        operation_id="list_jobs",
+        tag="AI jobs",
+        summary="List recent or active jobs with filters",
         response=JobSummarySerializer(many=True),
         parameters=[JobFilterSerializer],
-        tags=["AI jobs"],
-        summary="List your AI jobs",
     )
     def get(self, request, *args, **kwargs):
         notify_worker()
@@ -67,7 +92,13 @@ class OwnedJobView(GenericAPIView):
 
 
 class JobDetailView(OwnedJobView):
-    @api_schema(response=JobDetailSerializer, tags=["AI jobs"], summary="Get your job's progress")
+    @api_schema(
+        method="get",
+        operation_id="get_job",
+        tag="AI jobs",
+        summary="Inspect progress and batch children",
+        response=JobDetailSerializer,
+    )
     def get(self, request, *args, **kwargs):
         job = self.get_object()
         notify_worker()
@@ -76,10 +107,12 @@ class JobDetailView(OwnedJobView):
 
 class JobCancelView(OwnedJobView):
     @api_schema(
+        method="post",
+        operation_id="cancel_job",
+        tag="AI jobs",
+        summary="Stop outstanding work and preserve published grades",
         response=JobDetailSerializer,
         errors=CONFLICT,
-        tags=["AI jobs"],
-        summary="Cancel future work without deleting completed results",
     )
     def post(self, request, job_id):
         job = cancel_job(owner=request.user, job_id=job_id)
@@ -88,6 +121,10 @@ class JobCancelView(OwnedJobView):
 
 class JobRetryView(OwnedJobView):
     @api_schema(
+        method="post",
+        operation_id="retry_job",
+        tag="AI jobs",
+        summary="Resume unfinished steps with any required charge acknowledgement",
         response=JobDetailSerializer,
         code=202,
         request=JobRetrySerializer,
@@ -96,8 +133,6 @@ class JobRetryView(OwnedJobView):
             429: OpenApiResponse(APIErrorSerializer, description="AI job queue is full."),
             503: OpenApiResponse(APIErrorSerializer, description="Background worker unavailable."),
         },
-        tags=["AI jobs"],
-        summary="Resume unfinished work with explicit billing acknowledgement",
         description="Requires enabled job mode and a ready local worker. Completed checkpoints and previous usage reservations are retained.",
     )
     def post(self, request, job_id):

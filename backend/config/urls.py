@@ -6,7 +6,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.accounts.admin_login import admin_google_login
 from apps.accounts.google import google_callback
 
-from .views import health, privacy, public_home, spa_index
+from .views import health, missing_api, privacy, public_home, spa_index
 
 urlpatterns = [
     path("about/", public_home, name="public-home"),
@@ -24,9 +24,10 @@ urlpatterns = [
     ),
     path("api/auth/", include("apps.accounts.urls")),
     path("accounts/google/login/callback/", google_callback, name="google_callback"),
-    path("api/assignments/", include("apps.assignments.urls")),
-    path("api/ai/jobs/", include("apps.ai_jobs.urls")),
+    path("api/", include("apps.assignments.urls")),
+    path("api/", include("apps.ai_jobs.urls")),
     path("api/", include("apps.grading.urls")),
+    re_path(r"^api(?:/|$)", missing_api),
     re_path(
         r"^(?!api(?:/|$)|accounts(?:/|$)|admin(?:/|$)|static(?:/|$)|media(?:/|$)|health(?:/|$)|favicon\.ico(?:/|$)|robots\.txt(?:/|$)).*$",
         spa_index,

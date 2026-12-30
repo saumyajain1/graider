@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.ai_jobs.runtime import Worker
+from apps.ai_jobs.worker import Worker
 
 
 class Command(BaseCommand):

@@ -41,13 +41,13 @@ export type AIJob = {
 type JobPage = { results: AIJob[]; next: string | null }
 
 export function getJob(id: string, signal?: AbortSignal) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/`, { signal })
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}`, { signal })
 }
 
 export async function discoverJobs(signal?: AbortSignal) {
-  const recent = await apiRequest<JobPage>('/api/ai/jobs/', { signal })
+  const recent = await apiRequest<JobPage>('/api/ai/jobs', { signal })
   const all = new Map(recent.results.map((job) => [job.id, job]))
-  let path: string | null = '/api/ai/jobs/?active_only=true'
+  let path: string | null = '/api/ai/jobs?active_only=true'
   while (path) {
     const page: JobPage = await apiRequest<JobPage>(path, { signal })
     page.results.forEach((job) => all.set(job.id, job))
@@ -65,10 +65,10 @@ export async function discoverJobs(signal?: AbortSignal) {
 }
 
 export function cancelJob(id: string) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/cancel/`, { method: 'POST', body: '{}' })
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}/cancel`, { method: 'POST', body: '{}' })
 }
 export function retryJob(id: string, confirmPossibleCharge: boolean) {
-  return apiRequest<AIJob>(`/api/ai/jobs/${id}/retry/`, {
+  return apiRequest<AIJob>(`/api/ai/jobs/${id}/retry`, {
     method: 'POST',
     body: JSON.stringify({ confirm_possible_charge: confirmPossibleCharge }),
   })
@@ -80,11 +80,26 @@ export function setAIActionOwner(owner: number) {
   actionOwner = owner
 }
 
-export async function aiAction(path: string, payload: unknown, version?: string) {
-  const intent = `graider-ai-request:${actionOwner}:${path}:${JSON.stringify(payload)}`
+export async function aiAction(
+  path: string,
+  payload: {
+    question_part_id?: number
+    answer_updated_at?: string
+    regrade?: boolean
+    replace_existing?: boolean
+    use_pdf?: boolean
+  },
+  version?: string,
+) {
+  // Persist only command identifiers and versions. Never store student work or confirmation tokens.
+  const { question_part_id, answer_updated_at, regrade, replace_existing, use_pdf } = payload
+  const identity = { question_part_id, answer_updated_at, regrade, replace_existing, use_pdf }
+  const intent = `graider-ai-request:${actionOwner}:${path}:${JSON.stringify(identity)}`
   let key = pendingKeys.get(intent)
   try {
-    key ??= sessionStorage.getItem(intent) ?? undefined
+    const legacy = 'graider-ai-request:' + actionOwner + ':' + path + ':' + JSON.stringify(payload)
+    key ??= sessionStorage.getItem(intent) ?? sessionStorage.getItem(legacy) ?? undefined
+    if (legacy !== intent) sessionStorage.removeItem(legacy)
   } catch {
     /* Storage may be disabled. */
   }
@@ -120,7 +135,11 @@ export async function aiAction(path: string, payload: unknown, version?: string)
     return result
   } catch (error) {
     // Preserve the action key when the server may have accepted a lost response.
-    if (error instanceof ApiError && error.status >= 400 && error.status < 500) clear()
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (error.status === 409 && (error.data as { version?: string } | null)?.version)
+        error.cancelIntent = clear
+      else clear()
+    }
     throw error
   }
 }

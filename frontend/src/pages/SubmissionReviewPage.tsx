@@ -1,3 +1,5 @@
+import { keys, refreshWorkspace } from '../api/queries'
+import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { MathField, MathText } from '../components/MathText'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -13,15 +15,14 @@ import {
   reopenSubmission,
   finalizeSubmission,
   saveCorrection,
-  gradePreview,
-  regradeAnswer,
+  gradeSubmission,
   getSubmissionGrading,
   saveQuestionReview,
   type CriterionReview,
-  type RubricQuestion,
   type GradingResult,
   type SubmissionAnswerPart,
 } from '../api/grading'
+import { type RubricQuestion } from '../api/rubrics'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack } from '../components/WorkflowNavigation'
 import { useDraft, useDraftSaves } from '../hooks/useDraftSaves'
@@ -29,7 +30,9 @@ import { formatStatus } from '../lib/format'
 
 type ReviewPayload = {
   question_part_id: number
-  criterion_results: CriterionReview[]
+  grade_updated_at: string | null
+  criterion_results?: CriterionReview[]
+  score?: string | null
   feedback: string
   needs_review: boolean
 }
@@ -45,31 +48,35 @@ function MappedAnswerEditor({
   submissionId,
   locked,
   canRegrade,
-  questionLabel,
   refresh,
 }: {
   answer: SubmissionAnswerPart
   submissionId: number
   locked: boolean
   canRegrade: boolean
-  questionLabel: string
   refresh: () => Promise<void>
 }) {
   const jobs = useAIJobs()
   const drafts = useDraftSaves()
   const saved = answer.answer_text
-  const [correction, setCorrection] = useState<string | null>(null)
-  const value = correction ?? saved
+  const [correction, setCorrection] = useState<{ text: string; version: string } | null>(null)
+  const value = correction?.text ?? saved
   const dirty = value !== saved
   const save = useMutation({
-    mutationFn: (correction: string) => saveCorrection(submissionId, answer, correction),
+    mutationFn: (text: string) =>
+      saveCorrection(
+        submissionId,
+        { ...answer, updated_at: correction?.version ?? answer.updated_at },
+        text,
+      ),
     onSuccess: async () => {
       await refresh()
       setCorrection(null)
     },
   })
+  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
   const grade = useMutation({
-    mutationFn: (version: string) => regradeAnswer(submissionId, answer, version),
+    mutationFn: () => protect((version) => gradeSubmission(submissionId, true, version, answer)),
     onSuccess: (job) => {
       jobs.track(job)
     },
@@ -84,6 +91,7 @@ function MappedAnswerEditor({
     locked || save.isPending || grade.isPending || Boolean(jobs.forSubmission(submissionId))
   return (
     <div className="mt-3 space-y-3 text-sm text-slate-700">
+      {dialog}
       <MathField
         aria-label="Student answer"
         rows={4}
@@ -93,7 +101,11 @@ function MappedAnswerEditor({
         onChange={(source) => {
           save.reset()
           grade.reset()
-          setCorrection(source === saved ? null : source)
+          setCorrection(
+            source === saved
+              ? null
+              : { text: source, version: correction?.version ?? answer.updated_at },
+          )
         }}
         className="rounded-xl border border-slate-300 p-3"
       />
@@ -129,21 +141,8 @@ function MappedAnswerEditor({
             type="button"
             disabled={busy || drafts.hasChanges}
             className="rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 font-semibold text-fuchsia-900 disabled:opacity-50"
-            onClick={async () => {
-              try {
-                const preview = await gradePreview(
-                  `/api/submissions/${submissionId}/grade?question_part_id=${answer.question_part_id}`,
-                )
-                if (
-                  window.confirm(
-                    `Replace the marks and feedback for ${questionLabel}, including teacher edits? The saved answer will be sent to OpenAI for scoring. Other questions will keep their grades.`,
-                  )
-                )
-                  grade.mutate(preview.version)
-              } catch (error) {
-                window.alert(getApiErrorMessage(error))
-              }
-            }}
+            onClickCapture={rememberTrigger}
+            onClick={() => grade.mutate()}
           >
             Regrade
           </button>
@@ -155,6 +154,19 @@ function MappedAnswerEditor({
       {(save.isError || grade.isError) && (
         <p role="alert" className="text-rose-700">
           {getApiErrorMessage(save.error ?? grade.error)}
+          {save.error instanceof ApiError && save.error.status === 409 && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={async () => {
+                await refresh()
+                setCorrection(null)
+                save.reset()
+              }}
+            >
+              Discard answer draft and reload
+            </button>
+          )}
         </p>
       )}
     </div>
@@ -184,7 +196,8 @@ function ReviewEditor({
   onSave: (payload: ReviewPayload) => Promise<unknown>
   onTotal: (questionId: number, total: number | null) => void
 }) {
-  const criteria = gradingResult?.criterion_results.length
+  const aggregate = Boolean(gradingResult && !gradingResult.criterion_results.length)
+  const criteria = gradingResult
     ? gradingResult.criterion_results
     : question.criteria.map((criterion) => ({
         criterion_id: criterion.id,
@@ -195,6 +208,8 @@ function ReviewEditor({
         feedback: '',
       }))
   const saved = JSON.stringify({
+    version: gradingResult?.updated_at ?? null,
+    score: gradingResult?.score ?? null,
     rows: criteria.map((row) => ({
       criterion_id: row.criterion_id,
       score: row.score,
@@ -204,15 +219,24 @@ function ReviewEditor({
     needsReview: gradingResult?.needs_review ?? false,
   })
   const [draft, setDraft] = useState<{
+    version: string | null
+    score: string | null
     rows: CriterionReview[]
     feedback: string
     needsReview: boolean
   }>(() => JSON.parse(saved))
   const [error, setError] = useState<string | null>(null)
+  const [baseline, setBaseline] = useState(saved)
+  const dirty = JSON.stringify(draft) !== baseline
+  const [conflict, setConflict] = useState(false)
   useEffect(() => {
-    setDraft(JSON.parse(saved))
-    setError(null)
-  }, [saved])
+    if (!dirty && saved !== baseline) {
+      setDraft(JSON.parse(saved))
+      setBaseline(saved)
+      setError(null)
+    }
+  }, [saved, baseline, dirty])
+
   const scores = draft.rows.map((row) =>
     scoreCents(
       row.score,
@@ -221,10 +245,14 @@ function ReviewEditor({
   )
   const entered = scores.filter((score) => score !== null).length
   const partialTotal = scores.reduce<number>((sum, score) => sum + (score ?? 0), 0)
-  const total = criteria.length > 0 && entered === criteria.length ? partialTotal : null
+  const total = aggregate
+    ? scoreCents(draft.score, gradingResult!.max_score)
+    : criteria.length > 0 && entered === criteria.length
+      ? partialTotal
+      : null
   const max = gradingResult?.max_score ?? question.max_marks
   const rubricMax = criteria.reduce((sum, row) => sum + Math.round(Number(row.max_points) * 100), 0)
-  const validSetup = Number(max) > 0 && rubricMax === Math.round(Number(max) * 100)
+  const validSetup = Number(max) > 0 && (aggregate || rubricMax === Math.round(Number(max) * 100))
   useEffect(() => {
     onTotal(question.question_part_id, total)
   }, [onTotal, question.question_part_id, total])
@@ -235,8 +263,8 @@ function ReviewEditor({
     }))
   const payload = {
     question_part_id: question.question_part_id,
-    grade_updated_at: gradingResult?.updated_at ?? null,
-    criterion_results: draft.rows,
+    grade_updated_at: draft.version,
+    ...(aggregate ? { score: draft.score } : { criterion_results: draft.rows }),
     feedback: draft.feedback,
     needs_review: draft.needsReview,
   }
@@ -259,10 +287,20 @@ function ReviewEditor({
         'Each score must be between zero and its criterion maximum, with at most two decimal places.',
       )
   }
+  const saveDraft = async () => {
+    try {
+      await onSave(payload)
+      setBaseline(JSON.stringify(draft))
+      setConflict(false)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) setConflict(true)
+      throw error
+    }
+  }
   useDraft(`review-${question.question_part_id}`, {
-    dirty: JSON.stringify(draft) !== saved,
+    dirty,
     validate,
-    save: () => onSave(payload),
+    save: saveDraft,
   })
   return (
     <form
@@ -271,7 +309,7 @@ function ReviewEditor({
         try {
           validate()
           setError(null)
-          void onSave(payload).catch(() => {})
+          void saveDraft().catch(() => {})
         } catch (error) {
           setError(error instanceof Error ? error.message : 'Could not save review.')
         }
@@ -326,7 +364,6 @@ function ReviewEditor({
               answer={answerPart}
               submissionId={submissionId}
               locked={isBusy || finalized}
-              questionLabel={question.display_label}
               canRegrade={Boolean(gradingResult) && validSetup}
               refresh={refresh}
             />
@@ -367,6 +404,19 @@ function ReviewEditor({
           grades.
         </p>
       ) : null}
+      {conflict && (
+        <button
+          type="button"
+          className="mt-3 text-sm underline"
+          onClick={async () => {
+            await refresh()
+            setDraft(JSON.parse(baseline))
+            setConflict(false)
+          }}
+        >
+          Discard grade draft and reload
+        </button>
+      )}
       <fieldset disabled={isBusy || !validSetup} className="mt-5 space-y-4">
         <legend className="text-base font-semibold text-slate-900">
           Rubric marks and feedback
@@ -416,17 +466,34 @@ function ReviewEditor({
             </section>
           )
         })}
-        {!criteria.length ? (
+        {aggregate && (
+          <label>
+            Saved question score{' '}
+            <input
+              className="w-24 rounded-lg border p-2"
+              type="number"
+              min="0"
+              max={max ?? undefined}
+              step="0.01"
+              value={draft.score ?? ''}
+              onChange={(event) => setDraft({ ...draft, score: event.target.value || null })}
+            />{' '}
+            / {max}
+          </label>
+        )}
+        {!aggregate && !criteria.length ? (
           <p className="text-sm text-slate-600">
             Add rubric criteria to this question to enter grades.
           </p>
         ) : null}
-        <p className="text-sm text-slate-600" aria-live="polite">
-          {entered} of {criteria.length} criterion scores entered.{' '}
-          {total === null
-            ? `Partial total: ${(partialTotal / 100).toFixed(2)} marks.`
-            : `Total: ${(total / 100).toFixed(2)} / ${max}.`}
-        </p>
+        {!aggregate && (
+          <p className="text-sm text-slate-600" aria-live="polite">
+            {entered} of {criteria.length} criterion scores entered.{' '}
+            {total === null
+              ? `Partial total: ${(partialTotal / 100).toFixed(2)} marks.`
+              : `Total: ${(total / 100).toFixed(2)} / ${max}.`}
+          </p>
+        )}
         <label className="block text-sm font-medium text-slate-700">
           Overall feedback for {question.display_label}
           <MathField
@@ -486,13 +553,13 @@ export function SubmissionReviewPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
 
   const gradingQuery = useQuery({
-    queryKey: ['submissions', submissionId, 'grading'],
+    queryKey: keys.review(submissionId),
     refetchOnMount: 'always',
     queryFn: () => getSubmissionGrading(Number(submissionId)),
     enabled: Boolean(submissionId),
@@ -501,10 +568,7 @@ export function SubmissionReviewPage() {
   })
 
   const refreshReviewData = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['submissions', submissionId, 'grading'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId, 'submissions'] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] })
-    await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+    await refreshWorkspace(queryClient, assignmentId, submissionId)
   }
 
   const updateMutation = useMutation({

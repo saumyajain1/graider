@@ -64,6 +64,8 @@ On a finalized submission choose **Review**, then **Reopen**. This keeps scores 
 - **Regrade** replaces marks and feedback, including teacher edits, only after successful publication. Confirm the named question or check the number of teacher-edited question grades for the student or class. If a newer save arrives during grading, the edit wins. Other students can finish.
 - **Finalize** requires valid scores for every scored question and cleared grading flags. Check uncertain work even when finalization is allowed. A grade edit or successful regrade reopens the result. CSV includes every status, the current totals and question scores and feedback. Missing scores export as blanks. Check the status column before sharing results. Keep downloaded files private because they include student names and numbers.
 
+If another tab changed the same answer or grade, the editor keeps your draft and reports the conflict. Copy anything you want to keep before choosing **Discard grade draft and reload** or **Discard answer draft and reload**. Compare against the current version and save again.
+
 ### What changes after confirmation?
 
 When you see a change warning, **Cancel** is the default. Cancelling leaves the saved work intact. If the affected work changes before confirmation, check the new warning before proceeding.
@@ -86,6 +88,8 @@ Manual replacement also applies to shared context, question drafts, reference an
 ## Admission and duplicate protection
 
 An AI action validates teacher ownership, assignment readiness, explicit replacement/regrading, batch limits and worker readiness. Admission atomically stores an immutable snapshot, target claims and ordered steps, then returns `202` with a job ID. The frontend tracks the receipt and polls visible runnable jobs approximately every three seconds, with error backoff and no periodic polling for finished/paused work.
+
+A [grading command](API.md#confirming-a-regrade) states whether to replace saved work. Class grading ignores display filters. First grading skips students with saved grades. A class regrade includes ungraded students and excludes finalized students. The server checks the current selection again after confirmation, even if the counts match. Cancel leaves grades and queue unchanged.
 
 The same owner-scoped idempotency key replays the original receipt instead of creating another job. The frontend retains the key if acceptance cannot be confirmed. Active target claims prevent single/bulk overlap. Default grading selects eligible pending/failed submissions; replacing an existing grade requires explicit regrading. Default limits are ten students per batch, ten scored questions per student, three concurrent calls and three active students with PostgreSQL.
 
@@ -138,13 +142,13 @@ Publication rechecks saved inputs and grade versions. If a teacher saved a newer
 
 A teacher approves an uncertain unit in Q2. The original student work stays on the individual page. The class list contains only summary data. A partially legible Q1 answer is mapped once. The class list reports one extraction warning and one grading flag after marking. A simulated scoring failure leaves no partial grade. Resume reuses the transcription, and the teacher checks the grading flag, saves 5/5 and 1/1, then finalizes. Changing Q1 to 2.5 marks makes the saved total 3.5/3.5 for this student. A rubric title edit keeps those scores. Removing Q2 leaves 2.5/2.5 in review and 2.50 in the CSV, with no Q2 columns.
 
-[Run the synthetic regression](../backend/apps/grading/test_saved_work.py) from `backend/` with the test settings and PostgreSQL described in [Setup](SETUP.md):
+[Run the synthetic regression](../backend/apps/grading/tests/test_saved_work.py) from `backend/` with the test settings and PostgreSQL described in [Setup](SETUP.md):
 
 ```sh
-python manage.py test apps.grading.test_saved_work.SavedWorkTests.test_flagged_work_from_approval_through_retry_export_and_deletion --noinput
+python manage.py test apps.grading.tests.test_saved_work.SavedWorkTests.test_flagged_work_from_approval_through_retry_export_and_deletion --noinput
 ```
 
-This check uses synthetic text and a CSV. The separate [upload tests](../backend/apps/grading/test_uploads.py) exercise PDF handling, independent size limits and private downloads. [Job retention tests](../backend/apps/ai_jobs/test_retention.py) cover rollback, batch deletion and another assignment surviving.
+This check uses synthetic text and a CSV. The separate [upload tests](../backend/apps/grading/tests/test_uploads.py) exercise PDF handling, independent size limits and private downloads. [Job retention tests](../backend/apps/ai_jobs/tests/test_retention.py) cover rollback, batch deletion and another assignment surviving.
 
 The fixture simulates extraction uncertainty, model responses, a scoring interruption and a usage receipt. It checks the app's handling of this work, including upload removal after commit. It does not measure real handwriting recognition, score agreement with teachers, latency or provider charges.
 

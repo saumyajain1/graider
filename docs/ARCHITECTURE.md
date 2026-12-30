@@ -39,25 +39,52 @@ Local Docker replaces Neon with persistent SQLite and upload volumes. Source dev
 
 ## Components and boundaries
 
-| Component                | Responsibility                                                                         | Code                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| React workspace          | Assignment editors, submission tables, review, draft protection and owned job progress | [pages](../frontend/src/pages), [job provider](../frontend/src/components/AIJobsProvider.tsx)            |
-| Accounts                 | Password/session authentication, Google linking, recovery and staff login              | [accounts](../backend/apps/accounts)                                                                     |
-| Assignments              | Source ingestion, questions/shared context, marks and readiness                        | [assignments](../backend/apps/assignments)                                                               |
-| Grading domain           | References, rubrics, submissions, criterion validation, manual review and CSV          | [grading](../backend/apps/grading)                                                                       |
-| Job admission            | Freeze validated inputs, enforce idempotency/targets/queue limits, persist work        | [services.py](../backend/apps/ai_jobs/services.py), [snapshots.py](../backend/apps/ai_jobs/snapshots.py) |
-| Scheduling and execution | Claim steps, renew leases, recover interrupted work, select jobs fairly                | [engine.py](../backend/apps/ai_jobs/engine.py), [runtime.py](../backend/apps/ai_jobs/runtime.py)         |
-| AI boundary              | Build prompts from frozen inputs, validate structured outputs and record usage         | [recipes.py](../backend/apps/ai_jobs/recipes.py), [accounting.py](../backend/apps/ai_jobs/accounting.py) |
-| Publication              | Compare current inputs, protect teacher edits and commit complete results              | [publication.py](../backend/apps/ai_jobs/publication.py)                                                 |
-| Container lifecycle      | Apply migrations, check settings, supervise web and worker                             | [start.sh](../backend/start.sh), [supervisor.py](../backend/supervisor.py)                               |
+| Component                | Responsibility                                                                                | Code                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| React workspace          | Assignment editors, submission tables, review, draft protection and owned job progress        | [pages](../frontend/src/pages), [job provider](../frontend/src/components/AIJobsProvider.tsx)                                                              |
+| Accounts                 | Password/session authentication, Google linking, recovery and staff login                     | [accounts](../backend/apps/accounts)                                                                                                                       |
+| Assignments              | Source ingestion, questions/shared context, marks and readiness                               | [assignments](../backend/apps/assignments)                                                                                                                 |
+| Grading domain           | References, rubrics, submissions, criterion validation, manual review and CSV                 | [grading](../backend/apps/grading)                                                                                                                         |
+| Job admission            | Validate targets, enforce capacity, record intent and capture immutable inputs                | [job_management.py](../backend/apps/ai_jobs/job_management.py), [job_inputs.py](../backend/apps/ai_jobs/job_inputs.py)                                     |
+| Scheduling and execution | Lease steps, maintain heartbeats, recover work and dispatch operations                        | [scheduler.py](../backend/apps/ai_jobs/scheduler.py), [worker.py](../backend/apps/ai_jobs/worker.py), [execution.py](../backend/apps/ai_jobs/execution.py) |
+| AI operations            | Build messages from typed inputs, validate structured outputs and translate provider requests | [ai](../backend/ai), [configuration](../backend/config/ai_config.py)                                                                                       |
+| Accounting and cleanup   | Record physical dispatches, reserve quota, retain resumable jobs and remove expired work      | [usage.py](../backend/apps/ai_jobs/usage.py), [cleanup.py](../backend/apps/ai_jobs/cleanup.py)                                                             |
+| Publication              | Compare current inputs, protect teacher edits and commit complete results                     | [publish_results.py](../backend/apps/ai_jobs/publish_results.py)                                                                                           |
+| Container lifecycle      | Apply migrations, check settings, supervise web and worker                                    | [start.sh](../backend/start.sh), [supervisor.py](../backend/supervisor.py)                                                                                 |
 
 Manual edits, imports, TXT decoding and exports are ordinary HTTP operations. AI action handlers only admit work; they never run the provider request inline. Generated OpenAPI uses runtime serializers plus declarations on custom views. Swagger UI is public, but its API actions retain normal session, CSRF, ownership and quota checks.
+
+### Who owns a grade?
+
+```mermaid
+flowchart LR
+    UI[Review editor] --> HTTP[Grading API]
+    HTTP -->|Manual save| Review[Review and totals]
+    HTTP -->|Grade command| Jobs[Admission and input snapshot]
+    Jobs --> Ready[Assignment readiness]
+    Jobs --> Queue[(Durable steps)]
+    Queue --> Execution[Worker execution]
+    Execution --> Operations[Typed AI operations]
+    Operations --> Transport[Provider with attempt accounting]
+    Execution --> Publish[Guarded publication]
+    Publish --> Review
+    Review --> Score[Criterion validation]
+    Publish --> Score
+```
+
+A manual PATCH reaches [review.py](../backend/apps/grading/api/review.py). The handler locks the owned assignment, student and question before comparing the displayed grade version. [Scoring](../backend/apps/grading/services/scoring.py) validates the saved criterion allocations and computes the question score. [Review](../backend/apps/grading/services/review.py) writes the teacher edit and refreshes the student total in the same transaction.
+
+Job admission takes the coordinator lock first, then the assignment and ordered students. Batch children share the locked marking guide and receive independent snapshots. Execution reconstructs typed inputs from the snapshot and calls the provider outside the publication transaction. Publication verifies claims and versions before writing a complete student result. [Freshness](../backend/apps/grading/services/freshness.py) supplies the same fingerprints to publication, student summaries and Review.
+
+Assignment and grading API handlers coordinate job conflicts and destructive changes. The grading services use assignment models and [readiness](../backend/apps/assignments/readiness.py) directly. They have no scheduler or worker dependency. Jobs access the existing grading quota tables through usage accounting so their migration history stays intact. [Shared helpers](../backend/common) handle files, math and confirmation versions. The plain Python AI package has no ORM dependencies.
 
 ### Document processing
 
 The assignment editor keeps the source separate from the editable question set. Explicit PDF extraction sends the full file to OpenAI in one request for scored questions and shared context. The teacher approves uncertain items individually. The API checks this again before grading. Uncertain student work proceeds to scoring with its extraction reason stored separately. A single mapping request handles the student PDF or text. Each scored question then gets its own grading input with mapped text, shared context, reference and rubric. Regrades reuse saved mappings. No original PDF is included in a scoring request.
 
 ## Frontend state and API contracts
+
+The [API migration guide](API.md) describes the client contract. [Resource clients](../frontend/src/api) share one session transport, query keys and saved-work confirmation flow. The dashboard uses summaries. Submissions reads assignment readiness and the class roster, then requests import history when intake opens. Review loads one student detail and the assignment.
 
 React Router selects the workspace page; TanStack Query caches server records by account/assignment/submission and refreshes affected queries after mutations. Editors keep local drafts separately from fetched data. A shared draft registry validates and saves changes before navigation; job completion refreshes roster/dashboard metadata immediately but defers editor refresh while drafts are dirty.
 

@@ -1,3 +1,4 @@
+import { keys } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 
@@ -17,13 +18,13 @@ function formatTimestamp(value: string) {
 export function DashboardPage() {
   const queryClient = useQueryClient()
   const assignmentsQuery = useQuery({
-    queryKey: ['assignments'],
+    queryKey: keys.dashboard,
     queryFn: listAssignments,
   })
   const deleteMutation = useMutation({
     mutationFn: (assignmentId: string) => deleteAssignment(assignmentId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await queryClient.invalidateQueries({ queryKey: keys.dashboard })
     },
   })
   const assignments = assignmentsQuery.data ?? []
@@ -147,10 +148,6 @@ export function DashboardPage() {
                     {formatStatus(assignment.status)}
                   </span>
                 </div>
-
-                <p className="mt-4 line-clamp-3 text-sm leading-6 text-slate-600">
-                  {assignment.description || 'No description yet.'}
-                </p>
 
                 <div className="mt-5 flex flex-wrap gap-3 text-xs font-medium text-slate-500">
                   <span className="rounded-full bg-slate-100 px-3 py-1">

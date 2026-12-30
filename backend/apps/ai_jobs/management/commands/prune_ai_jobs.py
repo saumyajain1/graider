@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.ai_jobs.retention import prune_jobs
+from apps.ai_jobs.cleanup import prune_jobs
 
 
 class Command(BaseCommand):

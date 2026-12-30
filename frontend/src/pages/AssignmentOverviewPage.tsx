@@ -1,3 +1,4 @@
+import { keys, refreshWorkspace } from '../api/queries'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -31,7 +32,7 @@ export function AssignmentOverviewPage() {
   })
 
   const assignmentQuery = useQuery({
-    queryKey: ['assignments', assignmentId],
+    queryKey: keys.assignment(assignmentId),
     queryFn: () => getAssignment(assignmentId!),
     enabled: Boolean(assignmentId),
   })
@@ -91,15 +92,15 @@ export function AssignmentOverviewPage() {
         raw_assignment_text: assignment.raw_assignment_text,
         source_file: null,
       })
-      queryClient.setQueryData(['assignments', assignmentId], assignment)
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      queryClient.setQueryData(keys.assignment(assignmentId), assignment)
+      await refreshWorkspace(queryClient, assignmentId)
     },
   })
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteAssignment(assignmentId!),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['assignments'] })
+      await refreshWorkspace(queryClient, assignmentId)
       navigate('/', { replace: true })
     },
   })
@@ -165,6 +166,13 @@ export function AssignmentOverviewPage() {
               review saved work. Changing this source leaves saved questions in place.
             </p>
 
+            {assignment.readiness.issues.length > 0 && (
+              <ul className="mt-4 list-disc pl-5 text-sm text-amber-800">
+                {assignment.readiness.issues.map((i) => (
+                  <li key={i.code + '-' + i.question_id}>{i.message}</li>
+                ))}
+              </ul>
+            )}
             {assignment.ingestion_notes && !assignment.uses_pdf ? (
               <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 {assignment.ingestion_notes}
