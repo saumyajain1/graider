@@ -1,5 +1,6 @@
 """One native structured response per call. Load SDKs only in workers that need them."""
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from threading import Lock
@@ -17,6 +18,21 @@ class ProviderRequest:
     system_prompt: str
     user_prompt: str
     pdf: str | None
+    shared_prefix: str = ""
+
+    def content(self, kind, marker, attachment):
+        if self.shared_prefix and marker:
+            blocks = [
+                {"type": kind, "text": self.shared_prefix, **marker},
+                {"type": kind, "text": self.user_prompt[len(self.shared_prefix) :]},
+            ]
+        elif self.pdf:
+            blocks = [{"type": kind, "text": self.user_prompt}]
+        else:
+            return self.user_prompt
+        if self.pdf:
+            blocks.append(attachment(self.pdf))
+        return blocks
 
 
 @dataclass(frozen=True, repr=False)
@@ -100,9 +116,40 @@ def _invoke(model, request, content, **kwargs):
         )
 
 
+# The pinned LangChain Responses adapter drops cache_write_tokens. Capture
+# only that count from the same non-streaming HTTP response, scoped to invoke.
+_cache_writes = ContextVar("openai_cache_writes", default=None)
+
+
+def _read_cache_writes(response):
+    if response.is_success:
+        response.read()
+        try:
+            count = response.json()["usage"]["input_tokens_details"]["cache_write_tokens"]
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return
+        if type(count) is int and count >= 0:
+            _cache_writes.set(count)
+
+
+def _openai_pdf(pdf):
+    return {
+        "type": "input_file",
+        "filename": "document.pdf",
+        "file_data": "data:application/pdf;base64," + pdf,
+    }
+
+
+def _claude_pdf(pdf):
+    return {
+        "type": "document",
+        "source": {"type": "base64", "media_type": "application/pdf", "data": pdf},
+    }
+
+
 def _openai(options):
     from langchain_openai import ChatOpenAI
-    from openai import OpenAIError
+    from openai import DefaultHttpxClient, OpenAIError
 
     model = ChatOpenAI(
         **options,
@@ -111,28 +158,27 @@ def _openai(options):
         output_version="responses/v1",
         store=False,
         include_response_headers=True,
+        # Do not follow redirects that would replay a private request.
+        http_client=DefaultHttpxClient(
+            follow_redirects=False, event_hooks={"response": [_read_cache_writes]}
+        ),
     )
 
-    # Pinned SDK clients follow 307/308 redirects by default, replaying the body.
-    model.root_client._client.follow_redirects = False
-
     def send(request):
-        content = request.user_prompt
-        if request.pdf:
-            content = [
-                {"type": "input_text", "text": content},
-                {
-                    "type": "input_file",
-                    "filename": "document.pdf",
-                    "file_data": "data:application/pdf;base64," + request.pdf,
-                },
-            ]
+        # Earlier models (including Mini) only support implicit caching.
+        explicit = request.shared_prefix and request.config.model == "gpt-6-luna"
+        marker = {"prompt_cache_breakpoint": {"mode": "explicit"}} if explicit else None
+        content = request.content("input_text", marker, _openai_pdf)
+        # The pinned SDK predates prompt_cache_options. Explicit-only mode
+        # suppresses the implicit write at the end of the student's answer.
+        kwargs = {"extra_body": {"prompt_cache_options": {"mode": "explicit"}}} if explicit else {}
         fmt = {
             "type": "json_schema",
             "name": request.response_format.__name__,
             "strict": True,
             "schema": native_schema(request.response_format),
         }
+        token = _cache_writes.set(None)
         try:
             message = _invoke(
                 model,
@@ -140,9 +186,15 @@ def _openai(options):
                 content,
                 text={"format": fmt},
                 reasoning={"effort": request.config.reasoning_effort},
+                **kwargs,
             )
         except OpenAIError as exc:
             return _rejection(exc)
+        finally:
+            writes = _cache_writes.get()
+            _cache_writes.reset(token)
+        if writes is not None and message.usage_metadata:
+            message.usage_metadata.setdefault("input_token_details", {})["cache_creation"] = writes
         meta = message.response_metadata
         blocks = message.content
         texts = [b["text"] for b in blocks if b["type"] == "text"]
@@ -175,19 +227,7 @@ def _claude(options):
     model._client._client.follow_redirects = False
 
     def send(request):
-        content = request.user_prompt
-        if request.pdf:
-            content = [
-                {"type": "text", "text": content},
-                {
-                    "type": "document",
-                    "source": {
-                        "type": "base64",
-                        "media_type": "application/pdf",
-                        "data": request.pdf,
-                    },
-                },
-            ]
+        content = request.content("text", {"cache_control": {"type": "ephemeral"}}, _claude_pdf)
         fmt = {"type": "json_schema", "schema": native_schema(request.response_format)}
         output_config = {"format": fmt}
         if request.config.reasoning_effort is not None:

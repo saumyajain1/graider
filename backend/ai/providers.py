@@ -114,6 +114,10 @@ def _tokens(usage, details):
         for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
     ):
         details["cache_creation"] = ephemeral
+    if details.get("cache_read", 0) + details.get("cache_creation", 0) > tokens["input_tokens"]:
+        # Discard inconsistent breakdowns, preserving the actual aggregate charge.
+        details.pop("cache_read", None)
+        details.pop("cache_creation", None)
     return tokens
 
 
@@ -132,9 +136,18 @@ class ProviderService:
         user_prompt,
         accounting,
         pdf_key=None,
+        shared_prefix="",
     ):
         pdf, pdf_tokens = pdf_content(pdf_key, operation) if pdf_key else (None, 0)
-        request = ProviderRequest(config, response_format, system_prompt, user_prompt, pdf)
+        if shared_prefix and (
+            operation not in ("answer_mapping", "submission_grading")
+            or not user_prompt.startswith(shared_prefix)
+            or len(shared_prefix) >= len(user_prompt)
+        ):
+            raise LLMConfigurationError("Invalid AI prompt boundary.")
+        request = ProviderRequest(
+            config, response_format, system_prompt, user_prompt, pdf, shared_prefix
+        )
         try:
             send = self.client or build_adapter(config)
         except Exception:

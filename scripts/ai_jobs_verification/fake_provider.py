@@ -46,6 +46,8 @@ def reply(request):
         assert request.url.path == "/v1/responses" and payload["store"] is False
         schema = payload["text"]["format"]["name"]
         prompt = payload["input"][-1]["content"]
+    if isinstance(prompt, list):
+        prompt = "".join(block.get("text", "") for block in prompt)
     request_id = uuid4().hex
     event("start", request_id=request_id, schema=schema)
     if os.environ.get("GRAIDER_VERIFY_FAULT") == "dispatch":

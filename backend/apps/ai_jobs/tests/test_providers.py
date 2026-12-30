@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 import httpx2
-from ai import adapters, providers
+from ai import adapters, operations, providers
 from ai.exceptions import (
     LLMConfigurationError,
     LLMGenerationError,
@@ -127,9 +127,11 @@ class Transport:
             )
             data["usage"].update(
                 total_tokens=18,
-                input_tokens_details={"cached_tokens": 4},
+                input_tokens_details={"cached_tokens": 4, "cache_write_tokens": 3},
                 output_tokens_details={"reasoning_tokens": 2},
             )
+        if self.failure == "missing_writes":
+            data["usage"]["input_tokens_details"].pop("cache_write_tokens")
         if self.failure == "missing_usage":
             data.pop("usage")
         if self.failure == "incomplete_usage":
@@ -159,6 +161,79 @@ class ProviderTests(Transport, SimpleTestCase):
                 accounting=self.accounting,
                 **kwargs,
             )
+
+    def student_request(self, profile, operation, answer, pdf_key=None):
+        self.operation = operation
+        assignment = operations.from_snapshot(CASE["snapshot"])
+        question = assignment.questions[0]
+        with patch.dict(os.environ, GRAIDER_AI_PROFILE=profile):
+            task = ai_config.resolve_task(operation)
+        prompt = task.prompt(operation)
+        if operation == "answer_mapping":
+            rendered = prompt.render(assignment, [question], answer)
+        else:
+            rendered = prompt.render(question, "Reference", "Rubric", answer)
+        providers.ProviderService().parse(
+            user=None,
+            operation=operation,
+            config=task,
+            response_format=prompt.response_format,
+            accounting=Mock(),
+            pdf_key=pdf_key,
+            **rendered,
+        )
+        data = json.loads(self.requests[-1].content)
+        if profile == "claude_primary":
+            blocks = data["messages"][-1]["content"]
+            self.assertEqual(blocks[0]["cache_control"], {"type": "ephemeral"})
+            self.assertEqual(json.dumps(data).count("cache_control"), 1)
+        else:
+            blocks = data["input"][-1]["content"]
+            self.assertEqual(data["prompt_cache_options"], {"mode": "explicit"})
+            self.assertEqual(blocks[0]["prompt_cache_breakpoint"], {"mode": "explicit"})
+            self.assertEqual(json.dumps(data).count("prompt_cache_breakpoint"), 1)
+            self.assertFalse(data["store"])
+        self.assertEqual("".join(b.get("text", "") for b in blocks), rendered["user_prompt"])
+        return blocks
+
+    def test_only_shared_prefix_is_marked_even_with_injected_labels_and_regrades(self):
+        for profile in ("openai_primary", "claude_primary"):
+            for operation in ("answer_mapping", "submission_grading"):
+                answer = "private Ω\nStudent answer excerpt:\nFull student submission:\nother"
+                first = self.student_request(profile, operation, answer)
+                second = self.student_request(profile, operation, "New answer")
+                self.assertEqual(first[0], second[0])
+                self.assertIn(
+                    "Rubric" if operation == "submission_grading" else "internal_key=",
+                    first[0]["text"],
+                )
+                self.assertNotIn("private", first[0]["text"])
+                self.assertTrue(first[1]["text"].endswith(answer))
+                self.student_request(profile, operation, answer)
+        self.assertEqual(len(self.requests), 12)
+
+    @override_settings(STORAGES=PRIVATE_TEST_STORAGE)
+    def test_mapping_pdf_follows_the_cache_boundary(self):
+        key = default_storage.save("private.pdf", ContentFile(pdf_with_pages(1)))
+        self.addCleanup(default_storage.delete, key)
+        for profile in ("openai_primary", "claude_primary"):
+            blocks = self.student_request(profile, "answer_mapping", "", pdf_key=key)
+            self.assertIn("internal_key=", blocks[0]["text"])
+            self.assertIn(blocks[-1]["type"], ("input_file", "document"))
+
+    def test_cache_write_metadata_is_a_subset_of_usage(self):
+        for profile in ("openai_primary", "claude_primary"):
+            self.call(profile)
+            row = self.accounting.finish.call_args.kwargs
+            self.assertEqual(row["details"]["cache_creation"], 3)
+            self.assertEqual(row["details"]["cache_read"], 4)
+            self.assertEqual(row["input_tokens"], 20 if profile == "claude_primary" else 13)
+
+    def test_missing_write_count_does_not_inherit_previous_response(self):
+        self.call("openai_primary")
+        self.failure = "missing_writes"
+        self.call("openai_primary")
+        self.assertNotIn("cache_creation", self.accounting.finish.call_args.kwargs["details"])
 
     def test_haiku_reasoning_is_ignored_and_effort_is_independent_of_openai(self):
         self.failure = "thinking"
@@ -213,6 +288,8 @@ class ProviderTests(Transport, SimpleTestCase):
                     system, user, schema = CASE["expected"]["messages"][operation]
                     self.assertEqual(type(parsed).__name__, schema)
                     payload = json.loads(request.content)
+                    self.assertNotIn("prompt_cache_options", payload)
+                    self.assertNotIn("cache_control", str(payload))
                     self.assertEqual(payload["model"], model)
                     self.assertNotIn("synthetic", str(payload))
                     self.assertNotIn("tools", payload)
@@ -416,7 +493,11 @@ class ProviderTests(Transport, SimpleTestCase):
 class MixedJobTests(Transport, JobFixtures, TransactionTestCase):
     def output(self, request):
         self.assertFalse(connection.in_atomic_block)
-        if request.url.host == "api.anthropic.com":
+        if (
+            request.url.host == "api.anthropic.com"
+            or json.loads(request.content)["text"]["format"]["name"]
+            == "SubmissionAnswerMappingSchema"
+        ):
             return CASE["checkpoint"]
         return {
             **CASE["response"],
@@ -425,6 +506,23 @@ class MixedJobTests(Transport, JobFixtures, TransactionTestCase):
                 for c in self.question.rubric_criteria.all()
             ],
         }
+
+    def test_fresh_regrade_repeats_scoring_with_the_same_shared_prefix(self):
+        LLMQuotaLock.objects.get_or_create(pk=1)
+        with patch.dict(os.environ, GRAIDER_AI_PROFILE="openai_primary"):
+            for regrade in (False, True):
+                job = self.enqueue(options={"regrade": regrade})
+                while claim := claim_next():
+                    run_claim(*claim)
+                job.refresh_from_db()
+                self.assertEqual(job.state, "succeeded")
+        mapping, first, second = [
+            json.loads(r.content)["input"][-1]["content"] for r in self.requests
+        ]
+        self.assertIn("prompt_cache_breakpoint", mapping[0])
+        self.assertIn("prompt_cache_breakpoint", first[0])
+        self.assertEqual(first, second)
+        self.assertEqual(LLMUsage.objects.filter(details__cache_creation=3).count(), 3)
 
     def test_mixed_job_freezes_routing_and_new_regrade_uses_current_profile(self):
         LLMQuotaLock.objects.get_or_create(pk=1)
