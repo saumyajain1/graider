@@ -8,7 +8,7 @@ export type AIProviders = Record<
 >
 
 export type AIAction =
-  'assignment' | 'submission' | 'questions' | 'reference' | 'rubric' | 'grading' | 'regrade'
+  'assignment' | 'submission' | 'questions' | 'reference' | 'rubric' | 'grading'
 
 export function providerNotice(action: AIAction, providers?: AIProviders) {
   function recipient(task: keyof AIProviders) {
@@ -30,7 +30,5 @@ export function providerNotice(action: AIAction, providers?: AIProviders) {
       return `AI generation sends questions, context and reference answers to ${recipient('rubric_generation')}.`
     case 'grading':
       return `For new submissions, ${recipient('answer_mapping')} matches the text or entire PDF to questions. ${recipient('submission_grading')} grades each saved answer with its question, reference and rubric. Regrades use your saved edits.`
-    case 'regrade':
-      return `Regrading sends this saved answer, question, reference and rubric to ${recipient('submission_grading')}.`
   }
 }

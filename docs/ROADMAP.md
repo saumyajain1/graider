@@ -8,6 +8,10 @@ The [resource API migration](API.md), server-side readiness checks, and version 
 
 Today **Grade** reads and scores a submission in one action. Add an optional **Extract answers** action for teachers who want to check handwriting and question matches first. Save corrections under each question. Reuse saved answers for scoring so the teacher pays for extraction once. Keep one-click grading available.
 
+## Inline PDF review
+
+Let teachers open the original scan alongside an editable answer. Start with page jumps from mapping, then evaluate automatic zoom and highlighting on handwritten submissions. See the [PDF review proposal](IDEAS.md#review-answers-beside-the-original-pdf) for the rollout and fallbacks.
+
 ## User experience
 
 | Issue                            | Current limitation                                                                                          | Proposed improvement                                                                                                                         |

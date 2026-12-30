@@ -1,3 +1,4 @@
+import { AIButton } from './AIButton'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cancelJob, getJob, retryJob, type AIJob } from '../api/jobs'
@@ -111,16 +112,15 @@ export function AIJobsPanel() {
           </button>
         )}
         {retryableJobStates.includes(job.state) && !job.cancel_requested && (
-          <button
-            type="button"
-            className="rounded-full border border-fuchsia-300 px-3 py-1 text-fuchsia-800"
+          <AIButton
+            className="h-8 rounded-lg px-3 py-0"
             disabled={busy !== null}
             onClick={() => {
               void act(job, true)
             }}
           >
             {busy === job.id ? 'Resuming…' : 'Retry / resume'}
-          </button>
+          </AIButton>
         )}
       </div>
       {job.children?.map((child) => row(child, true))}

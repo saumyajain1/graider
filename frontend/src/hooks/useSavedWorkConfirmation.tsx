@@ -107,6 +107,7 @@ export function useSavedWorkConfirmation() {
     },
     dialog: (
       <ReplacementConfirmation
+        usesAI={action === 'regrade' || action === 'replace' || action === 'regenerate'}
         confirmation={confirmation}
         titleText={titleText}
         confirmLabel={confirmLabel}

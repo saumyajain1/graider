@@ -1,13 +1,16 @@
+import { AIButton } from './AIButton'
 import { useEffect, useId, useRef } from 'react'
 import type { useConfirmation } from '../hooks/useConfirmation'
 
 export function ReplacementConfirmation({
   confirmation,
+  usesAI = true,
   titleText = 'Replace content with AI?',
   confirmLabel = 'Replace with AI',
   cancelLabel = 'Keep my content',
 }: {
   confirmation: ReturnType<typeof useConfirmation>
+  usesAI?: boolean
   titleText?: string
   confirmLabel?: string
   cancelLabel?: string
@@ -32,7 +35,7 @@ export function ReplacementConfirmation({
         {titleText}
       </h2>
       <p className="mt-3 text-sm text-slate-600">{confirmation.message}</p>
-      <div className="mt-5 flex gap-3">
+      <div className="mt-5 flex flex-wrap gap-3">
         <button
           type="button"
           className="workflow-button"
@@ -40,9 +43,17 @@ export function ReplacementConfirmation({
         >
           {cancelLabel}
         </button>
-        <button type="button" className="workflow-button" onClick={() => confirmation.answer(true)}>
-          {confirmLabel}
-        </button>
+        {usesAI ? (
+          <AIButton onClick={() => confirmation.answer(true)}>{confirmLabel}</AIButton>
+        ) : (
+          <button
+            type="button"
+            className="workflow-button"
+            onClick={() => confirmation.answer(true)}
+          >
+            {confirmLabel}
+          </button>
+        )}
       </div>
     </dialog>
   )

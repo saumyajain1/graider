@@ -165,11 +165,11 @@ Use the returned version for the next edit. On HTTP 409 (`stale_preferences`), r
 
 ### Saved answer upgrade
 
-Stop old web and worker processes and back up the database before applying `grading.0004_answer_issues`. Deploy the corresponding frontend, backend and worker together. Refresh open tabs. Existing mixed reasons move to `extraction_issue` and `mapping_issue` starts empty. A legacy number cannot establish a placement problem. Existing answers start at revision 1. Where old corrections left a status inconsistent with the saved text, the migration reconciles it while retaining the concern.
+Stop old web and worker processes and back up the database before applying `grading.0004_answer_issues` and `grading.0005_drop_mapping_confidence`. Deploy the corresponding frontend, backend and worker together. Refresh open tabs. Existing mixed reasons move to `extraction_issue` and `mapping_issue` starts empty. A legacy number cannot establish a placement problem. Existing answers start at revision 1. Where old corrections left a status inconsistent with the saved text, the migration reconciles it while retaining the concern.
 
 New mapping uses prompt v4 and `mapping.v2`. The worker also understands prompt v3 and `mapping.v1` for admitted work. Grading checkpoint v5 stores the expanded saved answer contract. Earlier v4 jobs can finish using their original input checks. New jobs use the configured prompts.
 
-For rollback, stop admission, drain or cancel new jobs and export both issues and revisions first. Reversing to `grading 0003` removes the new mapping issue and revision fields. Restore from backup for exact recovery. The old nullable numeric column remains in storage for rollback, outside the active model and API. Remove it in a later migration after the compatibility window.
+For rollback, stop admission, drain or cancel new jobs and export both issues and revisions first. Reversing to `grading 0003` removes the new mapping issue and revision fields. Restore from backup for exact recovery. Migration 0005 drops the obsolete numerical mapping confidence column. Reversing 0005 recreates an empty column and cannot restore the discarded values.
 
 ## Google sign-in and account administration
 

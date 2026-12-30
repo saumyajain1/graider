@@ -267,9 +267,8 @@ export function AssignmentSubmissionsPage() {
                 {gradeAllMutation.isPending ? 'Grading…' : 'Grade'}
               </AIButton>
               {submissions.some((row) => row.has_grades && row.grading_status !== 'finalized') && (
-                <button
-                  type="button"
-                  className="workflow-button h-8 rounded-lg px-3 py-0"
+                <AIButton
+                  className="h-8 rounded-lg px-3 py-0"
                   disabled={
                     !gradingReady ||
                     drafts.isSaving ||
@@ -278,12 +277,12 @@ export function AssignmentSubmissionsPage() {
                     jobs.hasOperation('grade_batch', assignmentId) ||
                     jobs.hasOperation('grade_submission', assignmentId)
                   }
-                  aria-label="Regrade class"
+                  aria-label="Regrade class with AI"
                   onClickCapture={rememberTrigger}
                   onClick={() => gradeAllMutation.mutate(true)}
                 >
                   Regrade
-                </button>
+                </AIButton>
               )}
 
               <a

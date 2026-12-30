@@ -113,6 +113,15 @@ class CriterionGradingTests(JobExecutionMixin, APITestCase):
         }
         return nullcontext()
 
+    def test_retired_mapping_confidence_is_absent_from_storage(self):
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            columns = connection.introspection.get_table_description(
+                cursor, SubmissionAnswerPart._meta.db_table
+            )
+        self.assertNotIn("mapping_confidence", {column.name for column in columns})
+
     def check_mapping_roundtrip(self, status, text, issue, placement):
         self.mapping()
         self.ai_outputs["answer_mapping"]["answers"][0].update(

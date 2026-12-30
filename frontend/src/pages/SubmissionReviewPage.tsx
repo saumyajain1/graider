@@ -1,4 +1,7 @@
-import { ProviderNotice } from '../components/ProviderNotice'
+import { ReviewNavigation } from '../components/ReviewNavigation'
+import { ReviewSplit, ReviewSplitProvider } from '../components/ReviewSplit'
+import type { ReviewProgress } from '../lib/reviewLayout'
+import { AIButton } from '../components/AIButton'
 import { keys, refreshWorkspace } from '../api/queries'
 import { useSavedWorkConfirmation } from '../hooks/useSavedWorkConfirmation'
 import { MathField, MathText } from '../components/MathText'
@@ -23,6 +26,7 @@ import {
   type GradingResult,
   type SubmissionAnswerPart,
 } from '../api/grading'
+import type { StudentSubmission } from '../api/submissions'
 import { type RubricQuestion } from '../api/rubrics'
 import { QueryError } from '../components/QueryError'
 import { WorkflowBack } from '../components/WorkflowNavigation'
@@ -48,17 +52,13 @@ function MappedAnswerEditor({
   answer,
   submissionId,
   locked,
-  canRegrade,
   refresh,
 }: {
   answer: SubmissionAnswerPart
   submissionId: number
   locked: boolean
-  canRegrade: boolean
   refresh: () => Promise<void>
 }) {
-  const jobs = useAIJobs()
-  const drafts = useDraftSaves()
   const saved = answer.answer_text
   const [correction, setCorrection] = useState<{ text: string; version: string } | null>(null)
   const value = correction?.text ?? saved
@@ -75,41 +75,30 @@ function MappedAnswerEditor({
       setCorrection(null)
     },
   })
-  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
-  const grade = useMutation({
-    mutationFn: () => protect((version) => gradeSubmission(submissionId, true, version, answer)),
-    onSuccess: (job) => {
-      jobs.track(job)
-    },
-    onError: () => jobs.refresh(),
-  })
   useDraft(`correction-${answer.id}`, {
     dirty,
     validate: () => {},
     save: () => (dirty ? save.mutateAsync(value) : Promise.resolve()),
   })
-  const busy =
-    locked || save.isPending || grade.isPending || Boolean(jobs.forSubmission(submissionId))
+  const busy = locked || save.isPending
   return (
     <div className="mt-3 space-y-3 text-sm text-slate-700">
-      {dialog}
       <MathField
         id={`answer-${answer.id}`}
         aria-label="Student answer"
-        rows={4}
+        rows={3}
         value={value}
         placeholder="No readable answer saved."
         disabled={busy}
         onChange={(source) => {
           save.reset()
-          grade.reset()
           setCorrection(
             source === saved
               ? null
               : { text: source, version: correction?.version ?? answer.updated_at },
           )
         }}
-        className="rounded-xl border border-slate-300 p-3"
+        className="min-h-20 max-h-80 rounded-xl border border-slate-300 p-3 [field-sizing:content]"
       />
       {dirty && (
         <p>Saving keeps the current marks. Regrade separately to score the edited answer.</p>
@@ -122,7 +111,7 @@ function MappedAnswerEditor({
             onClick={() => save.mutate(value)}
             className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
           >
-            Save
+            Save answer
           </button>
         )}
         {dirty && (
@@ -138,29 +127,13 @@ function MappedAnswerEditor({
             Cancel
           </button>
         )}
-        {canRegrade && (
-          <button
-            type="button"
-            disabled={busy || drafts.hasChanges}
-            className="rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 font-semibold text-fuchsia-900 disabled:opacity-50"
-            onClickCapture={rememberTrigger}
-            onClick={() => grade.mutate()}
-          >
-            Regrade
-          </button>
-        )}
       </div>
-      {canRegrade && (
-        <p className="mt-1 text-sm text-slate-600">
-          <ProviderNotice action="regrade" />
-        </p>
-      )}
-      {save.isSuccess && !dirty && !grade.isSuccess && (
+      {save.isSuccess && !dirty && (
         <p role="status">Answer saved. Marks change only after a regrade or manual edit.</p>
       )}
-      {(save.isError || grade.isError) && (
+      {save.isError && (
         <p role="alert" className="text-rose-700">
-          {getApiErrorMessage(save.error ?? grade.error)}
+          {getApiErrorMessage(save.error)}
           {save.error instanceof ApiError && save.error.status === 409 && (
             <button
               type="button"
@@ -180,6 +153,32 @@ function MappedAnswerEditor({
   )
 }
 
+function OriginalSubmission({ submission }: { submission: StudentSubmission }) {
+  return (
+    <div className="mt-2 space-y-2 text-sm">
+      {submission.raw_response_text && (
+        <p
+          tabIndex={0}
+          className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]"
+        >
+          {submission.raw_response_text}
+        </p>
+      )}
+      {submission.response_file_url && (
+        <a
+          href={submission.response_file_url}
+          className="block text-fuchsia-800 underline [overflow-wrap:anywhere]"
+        >
+          Download original file
+        </a>
+      )}
+      {!submission.raw_response_text && !submission.response_file_url && (
+        <p>No original submission available.</p>
+      )}
+    </div>
+  )
+}
+
 function ReviewEditor({
   question,
   referenceAnswer,
@@ -187,12 +186,12 @@ function ReviewEditor({
   gradingResult,
   isBusy,
   onSave,
-  onTotal,
-  submissionId,
+  onProgress,
+  submission,
   finalized,
   refresh,
 }: {
-  submissionId: number
+  submission: StudentSubmission
   finalized: boolean
   refresh: () => Promise<void>
   question: RubricQuestion
@@ -201,8 +200,22 @@ function ReviewEditor({
   gradingResult?: GradingResult
   isBusy: boolean
   onSave: (payload: ReviewPayload) => Promise<unknown>
-  onTotal: (questionId: number, total: number | null) => void
+  onProgress: (questionId: number, progress: ReviewProgress) => void
 }) {
+  const jobs = useAIJobs()
+  const drafts = useDraftSaves()
+  const { protect, dialog, rememberTrigger } = useSavedWorkConfirmation()
+  const grade = useMutation({
+    mutationFn: (answer: SubmissionAnswerPart) =>
+      protect((version) => gradeSubmission(submission.id, true, version, answer)),
+    onSuccess: (job) => jobs.track(job),
+    onError: () => jobs.refresh(),
+  })
+  const [showOriginal, setShowOriginal] = useState(false)
+  const issueCount = [answerPart?.extraction_issue, answerPart?.mapping_issue].filter(
+    Boolean,
+  ).length
+  const gradingBusy = isBusy || grade.isPending || Boolean(jobs.forSubmission(submission.id))
   const aggregate = Boolean(gradingResult && !gradingResult.criterion_results.length)
   const criteria = gradingResult
     ? gradingResult.criterion_results
@@ -261,8 +274,8 @@ function ReviewEditor({
   const rubricMax = criteria.reduce((sum, row) => sum + Math.round(Number(row.max_points) * 100), 0)
   const validSetup = Number(max) > 0 && (aggregate || rubricMax === Math.round(Number(max) * 100))
   useEffect(() => {
-    onTotal(question.question_part_id, total)
-  }, [onTotal, question.question_part_id, total])
+    onProgress(question.question_part_id, { total, flagged: draft.needsReview })
+  }, [onProgress, question.question_part_id, total, draft.needsReview])
   const editRow = (id: number, changes: Partial<CriterionReview>) =>
     setDraft((current) => ({
       ...current,
@@ -311,6 +324,9 @@ function ReviewEditor({
   })
   return (
     <form
+      id={`review-${question.question_part_id}`}
+      tabIndex={-1}
+      aria-label={question.display_label}
       onSubmit={(event) => {
         event.preventDefault()
         try {
@@ -321,98 +337,148 @@ function ReviewEditor({
           setError(error instanceof Error ? error.message : 'Could not save review.')
         }
       }}
-      className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm"
+      className="scroll-mt-24 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm md:p-5 focus:outline-none"
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      {dialog}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 basis-full sm:flex-1 [overflow-wrap:anywhere]">
           <p className="text-xs font-semibold tracking-[0.18em] text-slate-400 uppercase">
             {question.display_label}
           </p>
-          <h2 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-950">
+          <h2 className="font-['Space_Grotesk'] text-xl font-bold text-slate-950">
             <MathText>{question.question_text}</MathText>
           </h2>
         </div>
         <p
-          className="rounded-full bg-fuchsia-50 px-4 py-2 text-sm font-semibold text-fuchsia-800"
+          className="flex flex-wrap items-center gap-2 text-sm font-semibold text-fuchsia-800"
           aria-live="polite"
         >
-          Question total: {total === null ? 'Incomplete' : (total / 100).toFixed(2)}
-          {Number(max) > 0 ? ` / ${max}` : ' · total not set'}
+          {gradingResult?.teacher_edited && (
+            <span className="text-xs font-medium text-slate-500">Edited by teacher</span>
+          )}
+          <span className="rounded-full bg-fuchsia-50 px-3 py-1.5">
+            {total === null ? 'Incomplete' : (total / 100).toFixed(2)}
+            {Number(max) > 0 ? ` / ${max}` : ' · total not set'}
+          </span>
         </p>
       </div>
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl bg-slate-50 p-4">
-          <h3 className="text-sm font-semibold text-slate-700">Student answer</h3>
-          {answerPart && (answerPart.extraction_issue || answerPart.mapping_issue) && (
-            <section className="mt-2 space-y-2 rounded-xl bg-amber-100 px-3 py-3 text-sm text-amber-950 wrap-anywhere">
-              <h4 className="font-bold">Extraction issues</h4>
-              {answerPart.extraction_issue && (
-                <div>
-                  <strong>Transcription · {answerPart.extraction_status}</strong>
-                  <p className="whitespace-pre-wrap">{answerPart.extraction_issue}</p>
-                  {!finalized && (
-                    <button
-                      className="underline"
-                      type="button"
-                      onClick={() => document.getElementById(`answer-${answerPart.id}`)?.focus()}
-                    >
-                      Check transcription
-                    </button>
+      <ReviewSplit
+        heading={answerPart ? 'Student answer' : 'Original submission'}
+        collapsedSummary={
+          <>
+            {issueCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-950">
+                {issueCount} extraction {issueCount === 1 ? 'issue' : 'issues'}
+              </span>
+            )}
+            {draft.needsReview && (
+              <span className="rounded-full bg-purple-100 px-2.5 py-1 text-xs font-semibold text-purple-950">
+                1 grading flag
+              </span>
+            )}
+          </>
+        }
+        panel={
+          <>
+            {answerPart && submission.raw_response_text ? (
+              <div className="flex flex-wrap gap-1 border-b border-slate-200 pb-1">
+                {[false, true].map((original) => (
+                  <button
+                    key={String(original)}
+                    type="button"
+                    aria-pressed={showOriginal === original}
+                    onClick={() => setShowOriginal(original)}
+                    className="rounded-md px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-200 aria-pressed:bg-purple-100 aria-pressed:text-purple-900"
+                  >
+                    {original ? 'Original' : 'Reference answer'}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <h3 className="font-semibold">Reference answer</h3>
+            )}
+            {answerPart && showOriginal && submission.raw_response_text ? (
+              <OriginalSubmission submission={submission} />
+            ) : (
+              <>
+                <div className="max-h-60 overflow-auto whitespace-pre-wrap leading-6">
+                  <MathText>
+                    {referenceAnswer || 'No reference answer has been added yet.'}
+                  </MathText>
+                </div>
+                {answerPart && !submission.raw_response_text && submission.response_file_url && (
+                  <OriginalSubmission submission={submission} />
+                )}
+              </>
+            )}
+            {answerPart && issueCount > 0 && (
+              <details className="mt-2 rounded-lg bg-amber-100 text-sm text-amber-950 [overflow-wrap:anywhere]">
+                <summary className="cursor-pointer rounded-lg px-3 py-2 font-semibold">
+                  Extraction issues ({issueCount})
+                </summary>
+                <div className="space-y-1 px-3 pb-2">
+                  {answerPart.extraction_issue && (
+                    <p className="whitespace-pre-wrap">
+                      <strong>
+                        {answerPart.extraction_status === 'partial'
+                          ? 'Partially readable'
+                          : answerPart.extraction_status === 'unreadable'
+                            ? 'Unreadable answer'
+                            : 'Uncertain transcription'}
+                      </strong>
+                      {' · '}
+                      {answerPart.extraction_issue}
+                    </p>
+                  )}
+                  {answerPart.mapping_issue && (
+                    <p className="whitespace-pre-wrap">
+                      <strong>Uncertain question match</strong>
+                      {' · '}
+                      {answerPart.mapping_issue}
+                    </p>
                   )}
                 </div>
-              )}
-              {answerPart.mapping_issue && (
-                <div>
-                  <strong>Question match</strong>
-                  <p className="whitespace-pre-wrap">{answerPart.mapping_issue}</p>
-                  <button
-                    className="underline"
-                    type="button"
-                    onClick={() => {
-                      const original = document.getElementById('original-submission')
-                      const text = original?.querySelector('details')
-                      if (text) text.open = true
-                      original?.focus()
-                      original?.scrollIntoView({ block: 'center' })
-                    }}
-                  >
-                    Compare with original submission
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-          {gradingResult?.needs_review && (
-            <div className="mt-2 rounded-xl bg-purple-100 px-3 py-2 text-sm text-purple-950">
-              <strong>
-                <span aria-hidden="true">◆ </span>Grading
-              </strong>
-              <p className="mt-1 whitespace-pre-wrap">
-                {gradingResult.reasoning_summary || 'Review the suggested marks before finalizing.'}
+              </details>
+            )}
+
+            {draft.needsReview && (
+              <div className="rounded-lg bg-purple-100 px-3 py-2 text-purple-950">
+                <strong>Grading review required</strong>
+                <p className="mt-1 whitespace-pre-wrap">
+                  <MathText>
+                    {gradingResult?.reasoning_summary ||
+                      'Check the marks and clear the flag before finalizing.'}
+                  </MathText>
+                </p>
+              </div>
+            )}
+            {!draft.needsReview && gradingResult?.reasoning_summary && (
+              <details>
+                <summary className="cursor-pointer font-semibold">AI grading reasoning</summary>
+                <p className="mt-2 whitespace-pre-wrap">
+                  <MathText>{gradingResult.reasoning_summary}</MathText>
+                </p>
+              </details>
+            )}
+            {gradingResult?.confidence_score != null && (
+              <p className="text-xs text-slate-600">
+                AI confidence: {gradingResult.confidence_score}
               </p>
-            </div>
-          )}
-          {answerPart ? (
-            <MappedAnswerEditor
-              answer={answerPart}
-              submissionId={submissionId}
-              locked={isBusy || finalized}
-              canRegrade={Boolean(gradingResult) && validSetup}
-              refresh={refresh}
-            />
-          ) : (
-            <p className="mt-2">Read the original submission below to grade manually.</p>
-          )}
-        </div>
-        <details className="rounded-xl bg-slate-50 p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-slate-700">
-            Reference answer
-          </summary>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-            <MathText>{referenceAnswer || 'No reference answer has been added yet.'}</MathText>
-          </p>
-        </details>
-      </div>
+            )}
+          </>
+        }
+      >
+        {answerPart ? (
+          <MappedAnswerEditor
+            answer={answerPart}
+            submissionId={submission.id}
+            locked={gradingBusy || finalized}
+            refresh={refresh}
+          />
+        ) : (
+          <OriginalSubmission submission={submission} />
+        )}
+      </ReviewSplit>
       {gradingResult?.stale_reasons?.length ? (
         <p className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-950">
           <strong>Stale</strong> · {gradingResult.stale_reasons.join(' · ')}
@@ -421,14 +487,6 @@ function ReviewEditor({
               The marks and feedback below use the rubric saved with this grade.
             </span>
           )}
-        </p>
-      ) : null}
-      {gradingResult?.teacher_edited && (
-        <p className="mt-4 text-sm font-medium text-slate-700">Edited by teacher</p>
-      )}
-      {gradingResult?.confidence_score != null ? (
-        <p className="mt-4 text-sm text-slate-600">
-          AI confidence: {gradingResult.confidence_score}
         </p>
       ) : null}
       {!validSetup ? (
@@ -450,7 +508,7 @@ function ReviewEditor({
           Discard grade draft and reload
         </button>
       )}
-      <fieldset disabled={isBusy || !validSetup} className="mt-5 space-y-4">
+      <fieldset disabled={gradingBusy || !validSetup} className="mt-4 min-w-0 space-y-2">
         <legend className="text-base font-semibold text-slate-900">
           Rubric marks and feedback
         </legend>
@@ -460,22 +518,13 @@ function ReviewEditor({
           return (
             <section
               key={criterion.criterion_id}
-              className="grid items-center gap-3 border-b border-slate-200 py-3 lg:grid-cols-[1fr_auto_1.15fr]"
+              className="grid items-center gap-3 border-b border-slate-200 py-2 lg:grid-cols-[1fr_auto_1.15fr]"
             >
               <div className="min-w-0">
                 {criterion.title && (
                   <h3 className="font-semibold text-slate-950">{criterion.title}</h3>
                 )}
                 <MathText>{criterion.description}</MathText>
-                {'origin' in criterion &&
-                  criterion.origin === 'automatic' &&
-                  row.score !== null &&
-                  Number(row.score) === 0 && (
-                    <p className="mt-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700">
-                      Automatic zero · 5/5 confidence in applying the no-readable-work rule. This
-                      does not assess transcription accuracy.
-                    </p>
-                  )}
               </div>
               <label className="inline-flex items-center gap-2 text-sm tabular-nums">
                 <span className="sr-only">
@@ -510,7 +559,7 @@ function ReviewEditor({
         })}
         {aggregate && (
           <label>
-            Saved question score{' '}
+            Score{' '}
             <input
               className="w-24 rounded-lg border p-2"
               type="number"
@@ -528,51 +577,59 @@ function ReviewEditor({
             Add rubric criteria to this question to enter grades.
           </p>
         ) : null}
-        {!aggregate && (
+        {!aggregate && total === null && (
           <p className="text-sm text-slate-600" aria-live="polite">
-            {entered} of {criteria.length} criterion scores entered.{' '}
-            {total === null
-              ? `Partial total: ${(partialTotal / 100).toFixed(2)} marks.`
-              : `Total: ${(total / 100).toFixed(2)} / ${max}.`}
+            {entered} of {criteria.length} criterion scores entered. Partial total:{' '}
+            {(partialTotal / 100).toFixed(2)} marks.
           </p>
         )}
         <label className="block text-sm font-medium text-slate-700">
           Overall feedback for {question.display_label}
           <MathField
             key={saved}
-            rows={3}
+            rows={2}
             value={draft.feedback}
             onChange={(source) => setDraft((current) => ({ ...current, feedback: source }))}
-            className="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2"
+            className="mt-2 block max-h-80 min-h-14 w-full rounded-xl border border-slate-300 px-3 py-2 [field-sizing:content]"
           />
         </label>
-        <label className="inline-flex items-center gap-3 text-sm font-medium text-slate-700">
-          <input
-            type="checkbox"
-            checked={draft.needsReview}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, needsReview: event.target.checked }))
-            }
-          />
-          Keep this grading flag for review
-        </label>
-        <div>
-          <button
-            type="submit"
-            className="rounded-lg bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-fuchsia-700 disabled:opacity-60"
-          >
-            {isBusy ? 'Saving…' : 'Save'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={draft.needsReview}
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, needsReview: event.target.checked }))
+              }
+            />
+            Flag for review
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              className="rounded-lg bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white hover:bg-fuchsia-700 disabled:opacity-60"
+            >
+              {isBusy ? 'Saving…' : 'Save grade'}
+            </button>
+            {answerPart && gradingResult && validSetup && !finalized && (
+              <AIButton
+                busy={grade.isPending}
+                disabled={gradingBusy || drafts.hasChanges}
+                className="rounded-lg px-3 py-1.5"
+                onClickCapture={rememberTrigger}
+                onClick={() => grade.mutate(answerPart)}
+              >
+                Regrade
+              </AIButton>
+            )}
+          </div>
         </div>
       </fieldset>
-      {gradingResult?.reasoning_summary ? (
-        <details className="mt-4 text-sm text-slate-600">
-          <summary className="cursor-pointer font-medium">AI grading reasoning</summary>
-          <p className="mt-2 whitespace-pre-wrap">
-            <MathText>{gradingResult.reasoning_summary}</MathText>
-          </p>
-        </details>
-      ) : null}
+      {grade.isError && (
+        <p role="alert" className="mt-3 text-sm text-rose-700">
+          {getApiErrorMessage(grade.error)}
+        </p>
+      )}
       {error ? (
         <p role="alert" className="mt-3 text-sm text-rose-700">
           {error}
@@ -592,6 +649,7 @@ export function SubmissionReviewPage() {
   const jobs = useAIJobs()
   const job = jobs.latestForSubmission(Number(submissionId))
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [hideHelp, setHideHelp] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const assignmentQuery = useQuery({
@@ -651,12 +709,14 @@ export function SubmissionReviewPage() {
     },
   })
 
-  const [draftTotals, setDraftTotals] = useState<Record<number, number | null>>({})
-  const onTotal = useCallback(
-    (id: number, total: number | null) =>
-      setDraftTotals((current) => (current[id] === total ? current : { ...current, [id]: total })),
-    [],
-  )
+  const [progress, setProgress] = useState<Record<number, ReviewProgress>>({})
+  const onProgress = useCallback((id: number, next: ReviewProgress) => {
+    setProgress((current) =>
+      current[id]?.total === next.total && current[id]?.flagged === next.flagged
+        ? current
+        : { ...current, [id]: next },
+    )
+  }, [])
   const grading = gradingQuery.data
   const answerPartsByQuestionId = useMemo(() => {
     return new Map(
@@ -693,64 +753,72 @@ export function SubmissionReviewPage() {
     return <div className="text-sm text-rose-700">Submission not found.</div>
   }
 
+  const maximum = grading.questions.reduce(
+    (sum, q) => sum + Math.round(Number(q.max_marks ?? 0) * 100),
+    0,
+  )
+  const points = grading.questions.reduce(
+    (sum, q) => sum + (progress[q.question_part_id]?.total ?? 0),
+    0,
+  )
+  const incomplete = grading.questions.some((q) => progress[q.question_part_id]?.total == null)
+  const changedTotal =
+    submission.total_score === null
+      ? !incomplete
+      : incomplete || Math.round(Number(submission.total_score) * 100) !== points
+  const reopening = submission.grading_status === 'finalized' && !drafts.hasChanges
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-3">
       <AIJobNotice job={job} />
-      <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded-[2rem] border border-slate-200 p-6">
-          <p className="text-sm font-semibold tracking-[0.18em] text-slate-400 uppercase">
-            Student review
-          </p>
-          <h1 className="mt-3 section-title">{submission.student_name}</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">
-            Review saved grades or enter marks manually. Edit scores and feedback for each rubric
-            criterion, save your changes, and finalize when the result is ready to export.
-          </p>
-
-          <div className="mt-5 flex flex-wrap gap-3 text-xs font-semibold">
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
-              {assignment.title}
-            </span>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
-              Status: {formatStatus(submission.grading_status)}
-            </span>
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
-              Saved total {submission.total_score ?? 'Incomplete'}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="section-title">{submission.student_name}</h1>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+              {formatStatus(submission.grading_status)}
             </span>
           </div>
-        </div>
-
-        <div className="rounded-[2rem] bg-slate-950 px-6 py-7 text-white">
-          <p className="text-sm font-semibold tracking-[0.18em] text-fuchsia-200/65 uppercase">
-            Review status
+          <p className="mt-1 text-sm text-slate-600">
+            {assignment.title}
+            {submission.student_identifier && ` · #${submission.student_identifier}`}
           </p>
-          {submission.grading_status === 'finalized' && !drafts.hasChanges ? (
-            <>
-              <h2 className="font-bold text-lg">Finalized</h2>
-              <p className="my-3 text-sm">
-                Reopen to correct answers or regrade. Your marks and feedback will stay in place.
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <div aria-live="polite" className="text-right text-sm tabular-nums">
+            <p className="font-semibold">
+              {changedTotal ? 'Draft' : 'Total'} {(points / 100).toFixed(2)} / {maximum / 100}
+              {incomplete ? ' · incomplete' : ''}
+            </p>
+            {changedTotal && (
+              <p className="text-xs text-slate-500">
+                {submission.total_score === null
+                  ? 'Saved grade incomplete'
+                  : `Saved ${submission.total_score}`}
               </p>
-              <button
-                type="button"
-                className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-950"
-                disabled={reopen.isPending}
-                onClick={() => reopen.mutate()}
-              >
-                Reopen
-              </button>
-            </>
+            )}
+          </div>
+          {reopening ? (
+            <button
+              type="button"
+              className="workflow-button"
+              disabled={reopen.isPending}
+              onClick={() => reopen.mutate()}
+              title="Reopen to correct answers or regrade. Marks and feedback stay in place."
+            >
+              Reopen
+            </button>
           ) : (
-            <>
-              <h2 className="mt-3 font-['Space_Grotesk'] text-3xl font-bold">
-                Mark this review complete
-              </h2>
-              <p className="mt-4 text-sm leading-6 text-fuchsia-100/72">
-                Finalize saves your edits, checks that every question is scored, and marks this
-                submission complete. Clear the Grading flags first. Extraction notes can stay.
-                Editing a finalized review reopens it.
-              </p>
+            <div
+              className="group relative"
+              onMouseEnter={() => setHideHelp(false)}
+              onFocus={() => setHideHelp(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setHideHelp(true)
+              }}
+            >
               <button
                 type="button"
+                aria-describedby="finalize-help"
                 disabled={
                   finalizeMutation.isPending ||
                   updateMutation.isPending ||
@@ -760,15 +828,26 @@ export function SubmissionReviewPage() {
                   Boolean(jobs.forSubmission(submission.id))
                 }
                 onClick={() => finalizeMutation.mutate()}
-                className="mt-6 inline-flex rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-950 transition hover:bg-fuchsia-100 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-fuchsia-800 disabled:opacity-60"
               >
-                {finalizeMutation.isPending ? 'Finalizing...' : 'Finalize'}
+                {finalizeMutation.isPending ? 'Finalizing…' : 'Finalize'}
               </button>
-            </>
+              <div
+                id="finalize-help"
+                role="tooltip"
+                hidden={hideHelp}
+                className="invisible absolute right-0 top-full z-20 w-64 max-w-[65vw] pt-2 group-hover:visible group-focus-within:visible"
+              >
+                <p className="rounded-xl bg-slate-950 p-3 text-sm text-white shadow-lg">
+                  Saves edits and marks the submission complete. Score every question and clear
+                  grading flags first. Extraction issues can stay. Saving a grade change reopens the
+                  review.
+                </p>
+              </div>
+            </div>
           )}
         </div>
       </section>
-
       {errorMessage ? (
         <div
           role="alert"
@@ -809,91 +888,55 @@ export function SubmissionReviewPage() {
         </div>
       ) : null}
 
-      <section
-        id="original-submission"
-        tabIndex={-1}
-        className="rounded-2xl border border-slate-200 bg-white p-5"
-      >
-        <div className="flex flex-wrap justify-between gap-3 text-sm">
-          <p>
-            <strong>Student number:</strong> {submission.student_identifier || 'Not provided'}
-          </p>
-          <p aria-live="polite">
-            <strong>Draft assignment total:</strong>{' '}
-            {(
-              Object.values(draftTotals).reduce<number>((sum, total) => sum + (total ?? 0), 0) / 100
-            ).toFixed(2)}{' '}
-            /{' '}
-            {grading.questions.reduce((sum, question) => sum + Number(question.max_marks ?? 0), 0)}
-            {grading.questions.some((question) => draftTotals[question.question_part_id] == null)
-              ? ' · incomplete'
-              : ''}
-          </p>
-        </div>
-        {submission.raw_response_text && (
-          <details className="mt-4" open={!grading.answer_parts.length}>
-            <summary className="cursor-pointer text-sm font-semibold text-slate-700">
-              {grading.answer_parts.length
-                ? 'Original response'
-                : 'Original response for manual grading'}
-            </summary>
-            <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-              {submission.raw_response_text}
-            </p>
-          </details>
-        )}
-        {submission.response_file_url ? (
-          <a
-            href={submission.response_file_url}
-            className="mt-3 inline-block text-sm text-fuchsia-700 underline"
-          >
-            {submission.response_filename || 'Download original submission'}
-          </a>
-        ) : null}
-
-        {submission.ingestion_notes ? (
-          <p className="mt-3 text-sm text-amber-800">{submission.ingestion_notes}</p>
-        ) : null}
-        {submission.last_error ? (
-          <p role="alert" className="mt-3 text-sm text-rose-700">
-            {submission.last_error}
-          </p>
-        ) : null}
-      </section>
-      <section className="space-y-4">
-        {grading.questions.map((question) => (
-          <ReviewEditor
-            key={question.question_part_id}
-            question={question}
-            referenceAnswer={
-              grading.reference_answers.find(
-                (answer) => answer.question_part_id === question.question_part_id,
-              )?.answer_text ?? ''
-            }
-            gradingResult={grading.grading_results.find(
-              (result) => result.question_part_id === question.question_part_id,
-            )}
-            isBusy={
-              reopen.isPending ||
-              drafts.isSaving ||
-              updateMutation.isPending ||
-              finalizeMutation.isPending
-            }
-            submissionId={submission.id}
-            finalized={submission.grading_status === 'finalized'}
-            refresh={refreshReviewData}
-            answerPart={answerPartsByQuestionId.get(question.question_part_id)}
-            onSave={(payload) => updateMutation.mutateAsync(payload)}
-            onTotal={onTotal}
-          />
-        ))}
-        {!grading.questions.length ? (
-          <p className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">
-            Add scored questions and their rubric to start reviewing this submission.
-          </p>
-        ) : null}
-      </section>
-
+      {submission.ingestion_notes && (
+        <p className="text-sm text-amber-800">{submission.ingestion_notes}</p>
+      )}
+      {submission.last_error && (
+        <p role="alert" className="text-sm text-rose-700">
+          {submission.last_error}
+        </p>
+      )}
+      <ReviewNavigation
+        questions={grading.questions}
+        answers={answerPartsByQuestionId}
+        progress={progress}
+      />
+      <ReviewSplitProvider>
+        <section className="space-y-4">
+          {grading.questions.map((question) => (
+            <ReviewEditor
+              key={question.question_part_id}
+              question={question}
+              referenceAnswer={
+                grading.reference_answers.find(
+                  (answer) => answer.question_part_id === question.question_part_id,
+                )?.answer_text ?? ''
+              }
+              gradingResult={grading.grading_results.find(
+                (result) => result.question_part_id === question.question_part_id,
+              )}
+              isBusy={
+                reopen.isPending ||
+                drafts.isSaving ||
+                updateMutation.isPending ||
+                finalizeMutation.isPending
+              }
+              submission={submission}
+              finalized={submission.grading_status === 'finalized'}
+              refresh={refreshReviewData}
+              answerPart={answerPartsByQuestionId.get(question.question_part_id)}
+              onSave={(payload) => updateMutation.mutateAsync(payload)}
+              onProgress={onProgress}
+            />
+          ))}
+          {!grading.questions.length ? (
+            <div className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">
+              Add scored questions and their rubric to start reviewing this submission.
+              <OriginalSubmission submission={submission} />
+            </div>
+          ) : null}
+        </section>
+      </ReviewSplitProvider>
       <div className="flex flex-wrap gap-3">
         <WorkflowBack to={`/assignments/${assignment.id}/submissions`}>
           Back to submissions
